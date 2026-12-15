@@ -788,6 +788,9 @@ class BackupService extends EventEmitter {
       .catch(err => this.log(`Canon documents were not reloaded after the restore: ${err.message}`, 'warning'));
     if (result.error) this.log(`Published records were not reloaded after the restore: ${result.error}`, 'warning');
     else if (result.repin === 'skipped') this.log(`Own published records were not pinned again: ${result.reason}`, 'warning');
+    // Plugin statements (ADR 0023) are read again too; nothing else needs doing for them
+    await require('./plugin-manager/statements/statement-store').getStatementStore().reload()
+      .catch(err => this.log(`Plugin statements were not reloaded after the restore: ${err.message}`, 'warning'));
     return result;
   }
 

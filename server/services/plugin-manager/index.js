@@ -5,8 +5,9 @@
  *   config.js   paths, data/config/plugins.json, the catalog, location detection, name validation, enable/disable
  *   catalog.js  installed and available plugin listings
  *   releases.js GitHub release lookups, release zip URLs, downloads, version comparison
- *   install.js  installs (release zip, zip URL, git), the hidden-content scan, uninstall
+ *   install.js  installs (release zip, zip URL, git, a confirmed signed listing), the hidden-content scan, uninstall
  *   updates.js  update checks and in-place updates
+ *   statements/ signed plugin listings and reviews shared through federation, and the Discover directory (ADR 0023)
  */
 
 const config = require('./config');

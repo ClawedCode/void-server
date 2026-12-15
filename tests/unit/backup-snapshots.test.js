@@ -514,6 +514,24 @@ test('canon documents are append-only like records: kept, never deleted, and the
   assert.equal(readData(dataDir, 'federation/canon-subscriptions.json'), '{"subscriptions":{}}')
 })
 
+test('plugin statements are append-only in a restore like records: kept, never deleted, logs merged', async () => {
+  const { base, dataDir } = makeDataDir()
+  const LOG = 'federation/plugin-statements/log.jsonl'
+  const object = (name) => `federation/plugin-statements/objects/${name}.json`
+  writeFiles(dataDir, { [object('bafkreia')]: '{"statement":"a"}', [LOG]: logOf('a') })
+  const root = path.join(base, 'snapshots')
+  const { id } = await take(dataDir, root)
+  // A statement received since the snapshot, and a log that lost the snapshot's line
+  writeFiles(dataDir, { [object('bafkreib')]: '{"statement":"b"}', [LOG]: logOf('bb') })
+
+  const plan = await snaps.planRestore({ dataDir, root, id })
+  assert.deepEqual(plan.extra, [], 'statements are never listed for deletion')
+  assert.deepEqual(plan.merge, [{ path: LOG, lines: 1 }])
+  await snaps.applyRestore({ dataDir, root, id, plan, deleteExtra: true })
+  assert.equal(readData(dataDir, object('bafkreib')), '{"statement":"b"}')
+  assert.equal(readData(dataDir, LOG), logOf('bb', 'a'))
+})
+
 test('a record object that differs on disk from the snapshot\'s copy is left as it is', async () => {
   const { base, dataDir } = makeDataDir()
   writeFiles(dataDir, { [recordObject('bafkreia')]: '{"record":"a"}', [recordObject('bafkreic')]: '{"record":"c"}' })

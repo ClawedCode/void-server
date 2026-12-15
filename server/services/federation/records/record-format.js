@@ -346,12 +346,6 @@ function buildRecord({ kind, author, createdAt, prev, root, target, memory, note
 
 module.exports = {
   MAX_RECORD_BYTES,
-  // Shared with the canon format (canons/canon-format.js), which signs and addresses its documents the same way
-  isPlainObject,
-  isIsoUtc,
-  isWellFormed,
-  publicKeyProblem,
-  signedBy,
   MAX_NOTE,
   KINDS,
   canonicalBytes,
@@ -366,5 +360,15 @@ module.exports = {
   snapshotProblem,
   noteProblem,
   buildRecord,
-  verifyRecord
+  verifyRecord,
+  // Shared with sibling signed documents (canons, ADR 0028; plugin statements, ADR 0023); not part of the record
+  // format itself
+  publicKeyProblem,
+  isPlainObject,
+  isWellFormed,
+  isIsoUtc,
+  publicKeyBytes,
+  isSmallOrder,
+  signedBy,
+  CID_PATTERN
 }

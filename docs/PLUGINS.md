@@ -909,6 +909,53 @@ import { useWalkthroughBridge } from '@void/walkthrough/useWalkthroughBridge';
 
 `npm run lint` in `client/` lints the core client and every in-tree plugin client (`plugins/void-plugin-*/client/`) with the same React and react-hooks rules. The pre-commit hook runs it whenever staged files touch any of them. `npm run lint:server` lints each in-tree plugin's `server/` and `tests/` with the server rules. In-tree plugins are the `void-plugin-*` directories that `.gitignore` allow-lists under `plugins/`; user-installed plugins live in `data/plugins/` and are not linted or tested.
 
+## Discovering plugins
+
+The **Discover** tab of the Plugin Manager lists plugins from two kinds of source, side by side ([ADR 0023](decisions/0023-signed-plugin-statements.md)):
+
+- **The shipped catalog** (`plugins/manifest.json`), shown as "Shipped catalog". Installing from it downloads the plugin's latest release (or the pinned version) after you confirm.
+- **Signed listings.** A listing is someone's signed statement that a release is worth installing: the release archive's URL and SHA-256, the plugin's name, version, description and the capabilities its manifest declares. Listings come from you and from your federation peers ([FEDERATION.md](FEDERATION.md#plugin-listings-and-reviews)); nothing about them depends on a central server.
+
+Each listing and review shows who signed it (**You**, or a shortened wallet key) and how it reached you: the peers that served it and their trust level now (**Trusted peer**, **Verified peer**, **Not verified**). A statement only blocked peers served is not shown, nor one by an author you blocked on the Federation › Records tab.
+
+### Installing from a listing
+
+**Install…** on a listing opens a dialog with the source, the signer's full key, the repository, the archive and its SHA-256, and the capabilities the plugin asks for, with what each gives it (those that reach your private data, the server itself or your peers, such as `datasets`, `checkout`, `secrets`, `memory`, `tools` and `federation`, first and marked). It says plainly that a plugin's server code runs inside void-server with its access to your files and network. Nothing is installed until you tick **I checked the source, the signer and the capabilities** and press **Install**; the request repeats the name, SHA-256 and capabilities you saw and the server refuses it (409) when they are not the listing's. Then the install is refused when:
+
+- the archive does not hash to the listing's SHA-256 (checked before it is extracted);
+- the hidden-content scan refuses it ([SECURITY.md](SECURITY.md#hidden-content-scan));
+- its `manifest.json` names another plugin or version than the listing;
+- it asks for a capability the listing did not show.
+
+The archive is downloaded over https only, redirects included, and never from an address on your own network. A zip with more than 10,000 entries or more than 512 MiB uncompressed is refused before it is extracted (this applies to every zip install).
+
+The installed plugin's entry in `config/plugins.json` keeps the listing's CID, signer, SHA-256 and repository (`listing`). Nothing ever installs a listing on its own: there is no automatic install, and the peer pull only stores statements.
+
+### Updating a plugin installed from a listing
+
+A plugin installed from a listing is never updated from the latest GitHub release: that archive has no signed SHA-256 and could ask for more than you agreed to. **Update** on the Installed tab is refused for it. Instead, a newer listing of the same repository shows **Update…** on the Discover tab. It opens the same dialog, titled with the installed and the new version, and lists first, marked **new**, the capabilities the installed version does not have. The same confirmation and checks apply, and the plugin's `data/` is kept. A plugin installed from the catalog or a URL is not installed over or updated from a listing.
+
+### Reviews
+
+**Write a review** signs a rating from 1 to 5, the version you used and what you used the plugin for, with your wallet. You have one current review per plugin: **Replace your review** signs a new one, and **Retract** signs a retraction. Nothing signed is deleted; a replaced or retracted review stays in the store and stops counting. Reviews are summarised per trust tier ("Trusted peers ★4.5 (2) · Verified peers ★3.0 (1)"), never as one average over everyone, and each review is listed with its signer and source.
+
+### Publishing a listing
+
+**Publish a listing** (or **Vouch** on someone else's listing, which fills in its archive) takes a release archive URL (https, a zip, and a file of the repository: on its host, or `codeload.github.com` for `github.com`, under its path), the source repository, a category and an optional note on why you vouch for it. The server downloads the archive, runs the hidden-content scan, reads its `manifest.json` and signs the SHA-256, name, version, description and capabilities the archive declares, so a listing never says more than the archive does. Only list code you have read or run: your peers see your wallet on it. A new release needs a new listing; **Retract** withdraws one.
+
+Signing needs the wallet feature and a wallet (the first wallet is the signer). Statements are stored in `data/federation/plugin-statements/` ([DATA.md](DATA.md#plugin-statements-datafederationplugin-statements)).
+
+### API (owner)
+
+| Route | What it does |
+|-------|--------------|
+| `GET /api/plugins/directory` | Every plugin from the catalog and the listings and reviews that count, with `summary` per tier; whether you can sign (`canSign`, `reason`, `author`), whether federation is on, your own statements (`own`) and the last pull per peer |
+| `POST /api/plugins/directory/reviews` | `{ name, repository, version, rating, text }` (201) |
+| `POST /api/plugins/directory/listings` | `{ archive, repository, category?, note? }` (201, with the scan's `warnings`; 422 when the archive cannot be read or has no plugin name or version) |
+| `POST /api/plugins/directory/retract/:cid` | `{ note? }` (201; 409 for a statement another wallet signed, or a retraction) |
+| `POST /api/plugins/directory/refresh` | Ask verified and trusted peers now (409 with federation off) |
+| `POST /api/plugins/directory/install` | `{ cid, confirm: { name, sha256, capabilities } }`: installs, or updates a plugin installed from a listing when the listing is a newer version of the same repository (`oldVersion`, `newVersion`). 404 for a listing that no longer counts, 409 when `confirm` differs or the plugin is installed and the listing cannot update it, 400 when the archive is refused |
+
 ## Plugin Locations
 
 | Type | Location | Notes |
