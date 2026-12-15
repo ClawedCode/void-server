@@ -31,6 +31,11 @@ test('labels for outcomes, statuses, subscriptions and weights', async () => {
   assert.equal(subscriptionLine(null), 'Not subscribed')
   assert.equal(weightLine({ support: { value: 2 }, burn: { value: 1000 } }, [{ id: 'support', label: 'Support' }, { id: 'burn', label: 'Burned' }]), 'Support 2 · Burned 1,000')
   assert.equal(weightLine({ burn: { value: 2500.5, detail: { txs: 2, records: 1, network: 'mainnet-beta' } } }, [{ id: 'burn', label: 'Burned' }]), 'Burned 2,500.5 (verified on mainnet-beta)')
+  // An exact amount is shown as written, grouped, never through a float
+  const burned = (amount) => weightLine({ burn: { value: Number(amount), detail: { amount, txs: 2, records: 2, network: 'devnet' } } }, [{ id: 'burn', label: 'Burned' }])
+  assert.equal(burned('0.3'), 'Burned 0.3 (verified on devnet)')
+  assert.equal(burned('9007199254740993.100001'), 'Burned 9,007,199,254,740,993.100001 (verified on devnet)')
+  assert.equal(burned('1000'), 'Burned 1,000 (verified on devnet)')
   assert.equal(shortCid(A), `${A.slice(0, 12)}…${A.slice(-6)}`)
   assert.equal(isCid(A), true)
   assert.equal(isCid('Qm123'), false)

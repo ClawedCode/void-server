@@ -316,11 +316,27 @@ test('proposal weights are pluggable: a burn source adds verified burns of the r
   const steward = server(t, { keys: [a], name: 'steward' })
   const { cid: canon } = await steward.service.createCanon({ name: 'Loom', records: [] })
   await steward.service.propose(canon, { add: [rec(1), rec(2)] })
-  setBurnWeightSource(async (cids) => new Map(cids.map((cid) => [cid, cid === rec(1) ? { verified: true, amount: 1000, txs: ['tx1'] } : { verified: false, amount: 50, txs: ['tx2'] }])))
+  setBurnWeightSource(async (cids) => new Map(cids.map((cid) => [cid, cid === rec(1) ? { verified: true, raw: '1000000000', decimals: 6, txs: ['tx1'] } : { verified: false, raw: '0', decimals: 6, txs: [] }])))
   t.after(() => setBurnWeightSource(null))
   const [proposal] = (await steward.service.view(canon)).proposals
-  assert.deepEqual(proposal.weights.burn, { value: 1000, detail: { txs: 1, records: 1 } })
+  assert.deepEqual(proposal.weights.burn, { value: 1000, detail: { amount: '1000', txs: 1, records: 1 } })
   assert.deepEqual((await steward.service.list()).weighers.map((w) => w.id), ['support', 'burn'])
+})
+
+test('burn weights are summed exactly from raw amounts: no float drift, no precision lost above 2^53', async (t) => {
+  const steward = server(t, { keys: [a], name: 'steward' })
+  const { cid: canon } = await steward.service.createCanon({ name: 'Loom', records: [] })
+  const raws = { [rec(1)]: '100000', [rec(2)]: '200000', [rec(3)]: '9007199254740993000000', [rec(4)]: '100001' } // 0.1, 0.2, 2^53 + 1, 0.100001
+  setBurnWeightSource(async (cids) => new Map(cids.map((cid) => [cid, { verified: true, raw: raws[cid], decimals: 6, txs: ['tx'], network: 'devnet' }])))
+  t.after(() => setBurnWeightSource(null))
+  const small = await steward.service.propose(canon, { add: [rec(1), rec(2)] })
+  const large = await steward.service.propose(canon, { add: [rec(3), rec(4)] })
+  const { proposals } = await steward.service.view(canon)
+  const burnOf = (cid) => proposals.find((p) => p.cid === cid).weights.burn
+  assert.notEqual(0.1 + 0.2, 0.3) // what a float sum would have shown
+  assert.deepEqual(burnOf(small.cid), { value: 0.3, detail: { amount: '0.3', txs: 2, records: 2, network: 'devnet' } })
+  assert.equal(burnOf(large.cid).detail.amount, '9007199254740993.100001')
+  assert.notEqual(String(9007199254740993 + 0.100001), '9007199254740993.100001')
 })
 
 test('burn weights come from the record burn ledger with no chain read, name their network, and decide nothing', async (t) => {
@@ -358,8 +374,8 @@ test('burn weights come from the record burn ledger with no chain read, name the
   const plain = await steward.service.propose(canon, { add: [CID2] })
   let view = await steward.service.view(canon)
   const weightOf = (cid) => view.proposals.find((p) => p.cid === cid).weights.burn
-  assert.deepEqual(weightOf(burned.cid), { value: 1000, detail: { txs: 1, records: 1, network: 'mainnet-beta' } })
-  assert.deepEqual(weightOf(plain.cid), { value: 0, detail: { txs: 0, records: 0 } })
+  assert.deepEqual(weightOf(burned.cid), { value: 1000, detail: { amount: '1000', txs: 1, records: 1, network: 'mainnet-beta' } })
+  assert.deepEqual(weightOf(plain.cid), { value: 0, detail: { amount: '0', txs: 0, records: 0 } })
   assert.deepEqual(chainReads, [], 'weights are read from the ledger alone')
   assert.deepEqual(asked.map((cids) => [...cids].sort()), [[CID, CID2].sort()], 'one ledger read per view, for every added record')
 

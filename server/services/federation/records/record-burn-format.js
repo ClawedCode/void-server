@@ -43,6 +43,13 @@ const toRaw = (whole, decimals) => {
   return BigInt(int) * 10n ** BigInt(decimals) + BigInt(frac.padEnd(decimals, '0') || '0')
 }
 const toWhole = (raw, decimals) => Number(BigInt(raw)) / 10 ** decimals
+// The exact decimal text of a raw amount, e.g. 1250500000n with 6 decimals -> '1250.5' (no float on the way)
+const toDecimalString = (raw, decimals) => {
+  const unit = 10n ** BigInt(decimals)
+  const value = BigInt(raw)
+  const frac = (value % unit).toString().padStart(decimals, '0').replace(/0+$/, '')
+  return `${value / unit}${frac ? `.${frac}` : ''}`
+}
 
 const str = (value) => (value === null || value === undefined ? '' : String(value)) // PublicKey -> base58
 const programOf = (ix) => str(ix?.programId)
@@ -93,5 +100,6 @@ module.exports = {
   isSignature,
   toRaw,
   toWhole,
+  toDecimalString,
   burnOfTransaction
 }
