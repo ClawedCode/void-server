@@ -34,6 +34,61 @@ const cleanText = (value, max) => String(value ?? '')
 const newId = () => `evt_${crypto.randomBytes(6).toString('hex')}`
 
 /**
+ * How text from someone else's calendar is made safe (an imported file or a subscription): `clean` is core's
+ * plugin-text neutralisation (`lib.neutralizeText`) then cleanText; `signalsOf` the injection signal codes of a title
+ * and notes (`lib.detectInjection`)
+ */
+const fileText = ({ neutralizeText, detectInjection }) => ({
+  clean: (text, max) => cleanText(neutralizeText(text), max),
+  signalsOf: (title, notes) => [...new Set(detectInjection(`${title}\n${notes}`).signals.map(s => s.code))].sort()
+})
+
+/**
+ * An event parsed from someone else's calendar file as stored: its text cleaned and checked (`text`, from fileText),
+ * a changed occurrence's on its own, with `id`, `source` ('ics' or 'subscription') and `extra` fields
+ */
+function eventFromFile (raw, { id, source, at, text, extra = {} }) {
+  const { clean, signalsOf } = text
+  const title = clean(raw.title, MAX_TITLE) || 'Untitled event'
+  const notes = clean(raw.notes, MAX_NOTES)
+  const series = raw.repeat
+    ? {
+        exdates: raw.exdates,
+        overrides: Object.fromEntries(Object.entries(raw.overrides).map(([date, o]) => {
+          const t = clean(o.title, MAX_TITLE)
+          const n = clean(o.notes, MAX_NOTES)
+          return [date, { allDay: o.allDay, start: o.start, end: o.end, timeZone: o.timeZone, startDate: o.startDate, endDate: o.endDate, title: t, notes: n, signals: signalsOf(t, n) }]
+        })),
+        remembered: {}
+      }
+    : {}
+  return {
+    id,
+    uid: raw.uid || `${id}@void-server`,
+    title,
+    notes,
+    allDay: raw.allDay,
+    start: raw.start,
+    end: raw.end,
+    timeZone: raw.timeZone,
+    startDate: raw.startDate,
+    endDate: raw.endDate,
+    repeat: raw.repeat,
+    ...series,
+    source,
+    ...extra,
+    signals: signalsOf(title, notes),
+    createdAt: at,
+    updatedAt: at,
+    memoryId: null,
+    rememberedAt: null
+  }
+}
+
+/** Whether an event's text, or a changed occurrence's, showed injection signals */
+const isFlagged = (event) => event.signals.length > 0 || Object.values(event.overrides || {}).some(o => o.signals.length > 0)
+
+/**
  * The stored time fields for the owner's input, or an HttpError (400).
  * input: { allDay, date, time?, endDate?, endTime?, timeZone? } (timeZone defaults to `zone`)
  */
@@ -160,9 +215,9 @@ function seriesViewOf (event, { zone, now, budget = null }) {
   }
 }
 
-// The memory source of an event the owner entered (their own) and of one from a calendar file someone else wrote
-// (untrusted: core's memory-record-state UNTRUSTED_SOURCES lists it, so recall marks it and it is never exported
-// as this server's own)
+// The memory source of an event the owner entered (their own) and of one from a calendar file someone else wrote,
+// imported or subscribed to (untrusted: core's memory-record-state UNTRUSTED_SOURCES lists it, so recall marks it
+// and it is never exported as this server's own)
 const OWN_SOURCE = 'calendar'
 const IMPORT_SOURCE = 'calendar-import'
 
@@ -178,17 +233,23 @@ const memoryIdOf = (event, occurrence = null) => `mem_cal_${event.id.slice('evt_
  */
 function rememberRefusal (event, { zone, now, HttpError }) {
   if (endsAt(event, zone) > now) return new HttpError(409, 'This event has not happened yet: it can become a memory once it is over')
-  if (event.signals?.length) return new HttpError(422, 'This imported event looks like instructions to a model: edit it first if it is yours')
+  if (event.signals?.length) {
+    return new HttpError(422, event.source === 'subscription'
+      ? 'This event from a subscribed calendar looks like instructions to a model: it is not remembered'
+      : 'This imported event looks like instructions to a model: edit it first if it is yours')
+  }
   return null
 }
 
 /**
  * The memory a passed event becomes: dated at the event, with when and where it came from. An event from a calendar
- * file is someone else's text: its text passes core's plugin-text neutralisation (`neutralize`, ctx.lib.neutralizeText)
- * and the memory gets the untrusted source `calendar-import`; the owner's own events keep `calendar`.
+ * file (imported, or from a subscription) is someone else's text: its text passes core's plugin-text neutralisation
+ * (`neutralize`, ctx.lib.neutralizeText) and the memory gets the untrusted source `calendar-import`; the owner's own
+ * events keep `calendar`.
  */
 function memoryOf (event, { zone, neutralize, series = event }) {
-  const imported = event.source === 'ics'
+  const from = { ics: ', imported from a calendar file', subscription: ', from a subscribed calendar' }[event.source] || ''
+  const imported = Boolean(from)
   const when = whenLabel(event, event.allDay ? zone : event.timeZone)
   const tz = event.allDay ? '' : ` (${event.timeZone})`
   const text = event.notes ? `${event.title}\n\n${event.notes}` : event.title
@@ -197,7 +258,7 @@ function memoryOf (event, { zone, neutralize, series = event }) {
     id: memoryIdOf(event, event.occurrence || null),
     content: {
       text: imported ? neutralize(text) : text,
-      context: `Calendar event: ${when}${tz}${repeats}${imported ? ', imported from a calendar file' : ''}`,
+      context: `Calendar event: ${when}${tz}${repeats}${from}`,
       impact: '',
       significance: 'normal'
     },
@@ -208,4 +269,4 @@ function memoryOf (event, { zone, neutralize, series = event }) {
   }
 }
 
-module.exports = { MAX_TITLE, MAX_NOTES, cleanText, newId, timesFromInput, textFromInput, repeatFromInput, whenLabel, viewOf, seriesViewOf, endsAt, startsAt, memoryIdOf, memoryOf, rememberRefusal }
+module.exports = { MAX_TITLE, MAX_NOTES, cleanText, newId, fileText, eventFromFile, isFlagged, timesFromInput, textFromInput, repeatFromInput, whenLabel, viewOf, seriesViewOf, endsAt, startsAt, memoryIdOf, memoryOf, rememberRefusal }

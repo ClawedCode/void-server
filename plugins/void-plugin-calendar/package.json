@@ -1,6 +1,6 @@
 {
   "name": "void-plugin-calendar",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Local events with time zones, chat context and memories for void-server",
   "main": "server/index.js",
   "private": true,

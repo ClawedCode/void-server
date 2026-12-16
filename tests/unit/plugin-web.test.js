@@ -105,3 +105,13 @@ test('allows each plugin a bounded number of fetches a minute and at a time', as
   pending.forEach(resolve => resolve(answer()))
   await again
 })
+
+test('a secret URL is logged by its host only', async () => {
+  const lines = []
+  const log = (...args) => lines.push(args)
+  const web = createPluginWeb('void-plugin-x', { log, safeFetch: async (url) => answer({ url }) })
+  await web.fetch('https://calendar.example.org/ical/private-0123456789abcdef/basic.ics', { secretUrl: true })
+  await web.fetch('https://example.org/page')
+  assert.equal(lines[0][1], 'https://calendar.example.org/')
+  assert.equal(lines[1][1], 'https://example.org/page')
+})

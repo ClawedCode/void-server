@@ -28,9 +28,10 @@ const SKIPPED = {
 };
 
 /** "Imported 3 events · 1 already here · 1 repeating · 1 repeating event: first occurrence only (BYSETPOS not read) · ..." */
-export const importSummary = s => {
-  const parts = [`Imported ${plural(s.imported, 'event', 'events')}`];
-  if (s.duplicates) parts.push(`${s.duplicates} already here`);
+// What a calendar file held beyond its events: repeating ones, rules read only in part, zones assumed, flagged text,
+// events left out
+const fileParts = (s, zone) => {
+  const parts = [];
   if (s.repeating) parts.push(`${s.repeating} repeating`);
   if (s.firstOnly)
     parts.push(
@@ -39,13 +40,71 @@ export const importSummary = s => {
       }`
     );
   if (s.zonesAssumed)
-    parts.push(`${plural(s.zonesAssumed, 'time', 'times')} without a known zone read in ${s.zone}`);
+    parts.push(`${plural(s.zonesAssumed, 'time', 'times')} without a known zone read in ${zone}`);
   if (s.flagged) parts.push(`${s.flagged} flagged`);
   for (const [reason, n] of Object.entries(s.skipped || {})) {
     parts.push(`${n} skipped (${SKIPPED[reason] || reason})`);
   }
+  return parts;
+};
+
+export const importSummary = s => {
+  const parts = [`Imported ${plural(s.imported, 'event', 'events')}`];
+  if (s.duplicates) parts.push(`${s.duplicates} already here`);
+  parts.push(...fileParts(s, s.zone));
   if (s.truncated) parts.push('stopped at the event limit');
   return parts.join(' · ');
+};
+
+// A subscription's fetch: how many events it holds now, and the same notes as an import
+export const subscriptionSummary = (s, zone) =>
+  [
+    plural(s.events, 'event', 'events'),
+    ...fileParts(s, zone),
+    ...(s.truncated ? ['not every event read'] : []),
+  ].join(' · ');
+
+// How often a subscription may be checked (the server's intervals; none shorter than an hour)
+export const EVERY_LABELS = {
+  hourly: 'Hourly',
+  '6h': 'Every 6 hours',
+  daily: 'Daily',
+  weekly: 'Weekly',
+};
+
+// A moment as "Tue 15 Dec, 14:00" in the owner's zone
+export const momentIn = (iso, zone) =>
+  new Intl.DateTimeFormat('en-GB', {
+    timeZone: zone,
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  })
+    .format(new Date(iso))
+    .replace(/^(\w+),? /, '$1 ')
+    .replace(/ at /, ', ');
+
+// When a subscription is next checked, or why it is not: { schedule, last, failed }
+export const subscriptionStatus = (sub, { zone, job }) => {
+  const schedule = !sub.every
+    ? 'Refreshed only when you press Refresh'
+    : job && !job.enabled
+      ? `Set to refresh ${EVERY_LABELS[sub.every].toLowerCase()}, but the job is paused under Settings › Jobs`
+      : `Refreshes ${EVERY_LABELS[sub.every].toLowerCase()}, next after ${momentIn(sub.nextAt, zone)}${
+          sub.failures
+            ? ` (later than usual after ${plural(sub.failures, 'failure', 'failures')})`
+            : ''
+        }`;
+  const r = sub.lastResult;
+  const last = !r
+    ? null
+    : r.ok
+      ? `Last refreshed ${momentIn(r.at, zone)}: ${subscriptionSummary(r, zone)}`
+      : `Last refresh failed ${momentIn(r.at, zone)}: ${r.message}`;
+  return { schedule, last, failed: Boolean(r && !r.ok) };
 };
 
 // Repeat choices. Weekday codes are iCalendar's (MO, TU, ...); the server checks every rule again.

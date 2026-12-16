@@ -1,8 +1,9 @@
-// Upcoming events offered to chat (chatContext capability): the next 7 days in the owner's zone, at most 8 events,
-// titles and times only (never notes), and only when the message is about time or names an upcoming event, so a
-// chat about something else is not handed the owner's schedule. The server wraps the block as untrusted plugin data
-// within the shared budget; the owner can switch it off on Plugins › Connections. Imported events whose text showed
-// prompt-injection signals are left out (a flagged series before it is expanded, a flagged changed occurrence after).
+// Upcoming events offered to chat (chatContext capability), the owner's own and their subscriptions': the next 7
+// days in the owner's zone, at most 8 events, titles and times only (never notes), and only when the message is about
+// time or names an upcoming event, so a chat about something else is not handed the owner's schedule. The server
+// wraps the block as untrusted plugin data within the shared budget; the owner can switch it off on Plugins ›
+// Connections. Imported and subscribed events whose text showed prompt-injection signals are left out (a flagged
+// series before it is expanded, a flagged changed occurrence after).
 // Repeating events count once per occurrence in the window; the soonest MAX_OCCURRENCES are kept, and expanding them
 // walks at most MAX_PERIODS rule periods in all.
 const time = require('./time')
@@ -44,12 +45,13 @@ function contextText (events, { zone, now, message }) {
   return `The owner's calendar for the next ${WINDOW_DAYS} days (times in ${zone}; now ${time.momentLabel(now, zone)}):\n${lines.join('\n')}${more}`
 }
 
-function registerCalendarContext ({ chatContext, store, now = () => Date.now() }) {
+function registerCalendarContext ({ chatContext, store, subscriptions = null, now = () => Date.now() }) {
+  const events = async () => [...await store.list(), ...(subscriptions ? await subscriptions.events() : [])]
   return chatContext?.register({
     id: 'upcoming',
     description: 'Your events in the next 7 days (titles and times, not notes), when a message is about time or names one',
     maxTokens: MAX_TOKENS,
-    provide: async ({ message }) => contextText(await store.list(), { zone: await store.zone(), now: now(), message })
+    provide: async ({ message }) => contextText(await events(), { zone: await store.zone(), now: now(), message })
   })
 }
 
