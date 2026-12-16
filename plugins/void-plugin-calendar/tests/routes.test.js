@@ -8,6 +8,8 @@ const path = require('path')
 const express = require('express')
 const { tmpDir } = require('../../../tests/unit/helpers/tmp-dir')
 const { startCalendar, manifest, createChatContextRegistry, buildPluginContext } = require('./harness')
+const { createScheduler } = require('../../../server/services/scheduler')
+const { createSecretsService } = require('../../../server/services/secrets-service')
 
 let cal = null
 let call = null
@@ -26,14 +28,20 @@ test.after(() => cal.stop())
 
 const ids = {}
 
-test('the manifest asks only for chatContext, mounts at /calendar, and the plugin loads through its entry', async () => {
-  assert.deepEqual(manifest().capabilities, ['chatContext'])
+test('the manifest asks for chatContext, web, schedule and secrets, mounts at /calendar, and the plugin loads through its entry', async () => {
+  assert.deepEqual(manifest().capabilities, ['chatContext', 'web', 'schedule', 'secrets'])
   assert.equal(manifest().defaultMountPath, '/calendar')
   // Its own registry and data dir, so the shared one keeps the test clock's provider
   const registry = createChatContextRegistry()
-  const own = buildPluginContext({ manifest: manifest(), pluginName: 'void-plugin-calendar', mountPath: '/calendar', inTree: true, core: { dataRoot: tmpDir('calendar-entry-'), express, appVersion: '0.19.0', chatContext: registry } })
+  const dataRoot = tmpDir('calendar-entry-')
+  const scheduler = createScheduler({ dir: path.join(dataRoot, 'scheduler'), log: () => {} })
+  const secrets = createSecretsService({ file: path.join(dataRoot, 'secrets.json') })
+  const own = buildPluginContext({ manifest: manifest(), pluginName: 'void-plugin-calendar', mountPath: '/calendar', inTree: true, core: { dataRoot, express, appVersion: '0.19.0', chatContext: registry, scheduler, secrets } })
   require('..')(express(), { ...own, log: { info: () => {}, warn: () => {}, error: () => {} } })
   assert.deepEqual(registry.providers().map(p => [p.plugin, p.id]), [['void-plugin-calendar', 'upcoming']])
+  // One job for every subscription, listed under Settings › Jobs; it does nothing until a subscription has a schedule
+  assert.deepEqual(scheduler.get('void-plugin-calendar:subscriptions').schedule, { type: 'interval', everyMs: 3_600_000 })
+  await scheduler.stop()
 })
 
 test('every route needs the owner; an empty calendar offers chat nothing', async () => {

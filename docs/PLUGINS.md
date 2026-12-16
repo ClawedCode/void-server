@@ -691,7 +691,8 @@ const page = await ctx.services.web.fetch('https://en.wikipedia.org/w/rest.php/v
   accept: 'application/json',   // the one header you choose (default: HTML first)
   maxBytes: 5 * 1024 * 1024,    // 1 byte-5 MiB, default 2 MiB, counted after decompression
   timeoutMs: 20_000,            // 1-30 s for the whole exchange, default 15 s
-  redirectHosts: ['*.wikipedia.org'] // optional: redirects only to these hosts (*. for subdomains), at most 10
+  redirectHosts: ['*.wikipedia.org'], // optional: redirects only to these hosts (*. for subdomains), at most 10
+  secretUrl: false              // true when the address is itself a credential: the request is logged by host only
 })
 // { ok, status, url (after redirects), contentType, etag, lastModified, text }
 ```
@@ -700,6 +701,7 @@ const page = await ctx.services.web.fetch('https://en.wikipedia.org/w/rest.php/v
 - **What.** Text answers only (`text/*`, JSON, XML, XHTML), decoded by their declared charset (UTF-8 otherwise); anything else is a 415. An HTTP error status is not an error: `ok` is false and `status` says which.
 - **Headers.** The request carries a User-Agent naming void-server, your plugin and the project URL (`ctx.services.web.userAgent`), your `accept`, and nothing else: no cookies, no credentials, no headers of yours. Sites that ask API clients to identify themselves (the Wikimedia APIs) get what they ask for.
 - **Limits.** 60 fetches a minute and 4 at a time per plugin (429 `rate-limited` past either).
+- **Logging.** Each fetch is logged as one line with its host and path; with `secretUrl: true` (a private calendar link, a feed URL with a token) only the host. Keep such an address in `ctx.services.secrets`, never in your own files, and never put it in an error, audit entry or answer (the calendar plugin's subscriptions do this).
 - **Errors** are `HttpError`s with a `code`: `invalid-url` 400, `refused` 403, `redirect-refused` 403, `too-large` 413, `unsupported-type` 415, `rate-limited` 429, `timeout` 504, and `too-many-redirects`, `unsupported-encoding`, `network` 502.
 - **What you get is untrusted.** Treat the text as someone else's: clean it, pass it to a model only as `untrusted`, and check it with `ctx.lib.detectInjection` before you store or show it. Fetch only when the owner asked for it.
 
@@ -986,7 +988,7 @@ Your own listings, reviews and retractions are pinned on your IPFS node under th
 |--------|------------|
 | [void-plugin-animation](../plugins/void-plugin-animation/README.md) | Generative animation workspace: content skills rendered to video, AI review, IPFS export |
 | [void-plugin-ascii](../plugins/void-plugin-ascii/README.md) | ASCII block letters and pure text tools for MCP clients and inline calls |
-| [void-plugin-calendar](../plugins/void-plugin-calendar/README.md) | Local events with explicit time zones, repeating ones expanded in a window with their wall-clock time kept across daylight-saving changes, offered to chat when a message is about time; a passed event (or occurrence) becomes a memory when the owner chooses; iCalendar import and export |
+| [void-plugin-calendar](../plugins/void-plugin-calendar/README.md) | Local events with explicit time zones, repeating ones expanded in a window with their wall-clock time kept across daylight-saving changes, offered to chat when a message is about time; a passed event (or occurrence) becomes a memory when the owner chooses; iCalendar import and export; opt-in subscriptions to remote calendars, shown read-only, their addresses kept as secrets |
 | [void-plugin-cards](../plugins/void-plugin-cards/README.md) | Neutral text cards rendered to PNG |
 | [void-plugin-chat](../plugins/void-plugin-chat/README.md) | Peer chat: direct messages with federation peers, sealed and signed, off until turned on, without engagement mechanics |
 | [void-plugin-devtools](../plugins/void-plugin-devtools/README.md) | Owner-only processes (with kill), git for the checkout and an agent console for CLI harness presets; grants full process, git and agent control to the owner session |

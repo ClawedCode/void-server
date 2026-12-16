@@ -6,7 +6,9 @@ import {
   CalendarX2,
   Download,
   Pencil,
+  RefreshCw,
   Repeat,
+  Rss,
   Trash2,
   Undo2,
   Upload,
@@ -23,6 +25,7 @@ import { usePluginApi } from '@void/contexts/PluginContext';
 import { useVisibleRefetch } from '@void/hooks/useVisibleRefetch';
 import { apiJson } from '@void/utils/api';
 import {
+  EVERY_LABELS,
   WEEKDAY_CHOICES,
   formBody,
   formFields,
@@ -30,6 +33,8 @@ import {
   importSummary,
   monthlyChoices,
   splitEvents,
+  subscriptionStatus,
+  subscriptionSummary,
   weekdayCode,
 } from '../lib/calendar.js';
 
@@ -62,15 +67,16 @@ const ZoneSelect = ({ id, value, onChange, zones, disabled }) => (
 // The memory source core treats as someone else's text (server: memory-record-state.js UNTRUSTED_SOURCES)
 const IMPORT_SOURCE = 'calendar-import';
 
-// Remembering an imported event: the exact text the memory will hold, and that it will be marked as not the owner's
-const confirmImported = memory =>
+// Remembering an imported or subscribed event: the exact text the memory will hold, and that it will be marked as
+// not the owner's
+const confirmImported = (memory, subscribed) =>
   confirm({
-    title: 'Remember an imported event?',
+    title: subscribed ? 'Remember an event from a subscription?' : 'Remember an imported event?',
     body: (
       <div className="space-y-2">
         <p>
-          This event came from a calendar file, so the memory is marked as someone else&apos;s text.
-          It will hold exactly:
+          This event came from {subscribed ? 'a calendar you subscribe to' : 'a calendar file'}, so
+          the memory is marked as someone else&apos;s text. It will hold exactly:
         </p>
         <pre
           className="max-h-64 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded border border-border p-2 text-text-primary"
@@ -93,7 +99,12 @@ const FREQ_CHOICES = [
   ['MONTHLY', 'Every month'],
   ['YEARLY', 'Every year'],
 ];
-const UNITS = { DAILY: 'days', WEEKLY: 'weeks', MONTHLY: 'months', YEARLY: 'years' };
+const UNITS = {
+  DAILY: 'days',
+  WEEKLY: 'weeks',
+  MONTHLY: 'months',
+  YEARLY: 'years',
+};
 
 // How an event repeats: simple choices (every day, week on chosen weekdays, month on a day or weekday, year), every
 // how many, and when it ends. A rule from a calendar file the choices cannot show is kept unless another is picked.
@@ -406,8 +417,9 @@ const EventForm = ({ event, zone, zones, onSaved, onCancel }) => {
 };
 
 // One event, one occurrence of a repeating event, or (`series`) a repeating event itself: when (in the owner's zone,
-// and in its own when that differs), title, notes, and what can be done
-const EventRow = ({ event, zone, zones, onChanged, series = false }) => {
+// and in its own when that differs), title, notes, and what can be done. An event of a subscription (`from`, its
+// name) is read-only: it can only be remembered.
+const EventRow = ({ event, zone, zones, onChanged, series = false, from = null }) => {
   const { request } = usePluginApi();
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(null);
@@ -470,7 +482,9 @@ const EventRow = ({ event, zone, zones, onChanged, series = false }) => {
     });
     // Someone else's text: show all of it (the card clamps notes) and ask before it becomes a memory
     const agreed =
-      data && (data.memory.source !== IMPORT_SOURCE || (await confirmImported(data.memory)));
+      data &&
+      (data.memory.source !== IMPORT_SOURCE ||
+        (await confirmImported(data.memory, Boolean(event.subscriptionId))));
     const created =
       agreed &&
       (await apiJson('/api/memories', { method: 'POST', body: data.memory })
@@ -484,7 +498,10 @@ const EventRow = ({ event, zone, zones, onChanged, series = false }) => {
       created &&
       (await request(`/events/${event.id}/remembered`, {
         method: 'POST',
-        body: { memoryId: data.memory.id, ...(occurrence ? { on: occurrence } : {}) },
+        body: {
+          memoryId: data.memory.id,
+          ...(occurrence ? { on: occurrence } : {}),
+        },
         failure: 'The memory is stored, but the event could not be marked',
       }));
     setBusy(null);
@@ -511,6 +528,7 @@ const EventRow = ({ event, zone, zones, onChanged, series = false }) => {
   }
 
   const flagged = event.signals?.length > 0;
+  const readOnly = Boolean(event.subscriptionId);
   return (
     <li className="card space-y-1" data-testid={series ? 'calendar-series' : 'calendar-event'}>
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -555,10 +573,23 @@ const EventRow = ({ event, zone, zones, onChanged, series = false }) => {
               </span>
             )}
             {event.source === 'ics' && <span className="badge badge-info">Imported</span>}
+            {readOnly && (
+              <span
+                className="badge badge-info inline-flex items-center gap-1 max-w-full"
+                title="From a calendar you subscribe to: read-only, replaced when it is refreshed"
+              >
+                <Rss className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span className="truncate">{from || 'Subscription'}</span>
+              </span>
+            )}
             {flagged && (
               <span
                 className="badge badge-warning"
-                title="Its text looks like instructions to a model: it is not offered to chat and cannot become a memory until you edit it"
+                title={
+                  readOnly
+                    ? 'Its text looks like instructions to a model: it is not offered to chat and cannot become a memory'
+                    : 'Its text looks like instructions to a model: it is not offered to chat and cannot become a memory until you edit it'
+                }
               >
                 Flagged
               </span>
@@ -572,7 +603,7 @@ const EventRow = ({ event, zone, zones, onChanged, series = false }) => {
               <span className="badge badge-success">{event.rememberedCount} remembered</span>
             )}
           </div>
-          {series && event.skipped > 0 && (
+          {series && !readOnly && event.skipped > 0 && (
             <button
               type="button"
               className="btn btn-secondary btn-sm min-h-[44px] sm:min-h-0 inline-flex items-center gap-1 disabled:opacity-50"
@@ -589,7 +620,7 @@ const EventRow = ({ event, zone, zones, onChanged, series = false }) => {
           )}
         </div>
         <div className="flex flex-wrap gap-1">
-          {occurrence && !event.passed && (
+          {occurrence && !event.passed && !readOnly && (
             <button
               type="button"
               className={iconButton}
@@ -623,30 +654,34 @@ const EventRow = ({ event, zone, zones, onChanged, series = false }) => {
               )}
             </button>
           )}
-          <button
-            type="button"
-            className={iconButton}
-            onClick={() => setEditing(true)}
-            disabled={Boolean(busy)}
-            aria-label={`Edit ${event.title}`}
-            title={event.repeat ? 'Edit every occurrence' : 'Edit'}
-          >
-            <Pencil className="h-4 w-4" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className={iconButton}
-            onClick={remove}
-            disabled={Boolean(busy)}
-            aria-label={`Delete ${event.title}`}
-            title="Delete"
-          >
-            {busy === 'delete' ? (
-              <Spinner size="sm" inline label="Deleting" />
-            ) : (
-              <Trash2 className="h-4 w-4" aria-hidden="true" />
-            )}
-          </button>
+          {!readOnly && (
+            <>
+              <button
+                type="button"
+                className={iconButton}
+                onClick={() => setEditing(true)}
+                disabled={Boolean(busy)}
+                aria-label={`Edit ${event.title}`}
+                title={event.repeat ? 'Edit every occurrence' : 'Edit'}
+              >
+                <Pencil className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className={iconButton}
+                onClick={remove}
+                disabled={Boolean(busy)}
+                aria-label={`Delete ${event.title}`}
+                title="Delete"
+              >
+                {busy === 'delete' ? (
+                  <Spinner size="sm" inline label="Deleting" />
+                ) : (
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
+            </>
+          )}
         </div>
       </div>
       {event.notes && (
@@ -658,7 +693,7 @@ const EventRow = ({ event, zone, zones, onChanged, series = false }) => {
   );
 };
 
-const DayGroups = ({ events, zone, zones, onChanged }) => (
+const DayGroups = ({ events, zone, zones, onChanged, names }) => (
   <div className="space-y-4">
     {groupByDay(events).map(([day, list]) => (
       <ul key={day} className="space-y-2" aria-label={list[0].dayLabel}>
@@ -669,6 +704,7 @@ const DayGroups = ({ events, zone, zones, onChanged }) => (
             zone={zone}
             zones={zones}
             onChanged={onChanged}
+            from={names[e.subscriptionId]}
           />
         ))}
       </ul>
@@ -795,8 +831,263 @@ const ImportExport = ({ onChanged }) => {
   );
 };
 
+// One subscription: its name, where it comes from (host and the address's last characters, never the address), when
+// it is refreshed and how the last refresh went
+const SubscriptionRow = ({ sub, zone, job, onChanged }) => {
+  const { request } = usePluginApi();
+  const [busy, setBusy] = useState(null);
+  const status = subscriptionStatus(sub, { zone, job });
+
+  const refresh = async () => {
+    setBusy('refresh');
+    const data = await request(`/subscriptions/${sub.id}/refresh`, {
+      method: 'POST',
+      failure: `Could not refresh "${sub.name}"`,
+    });
+    setBusy(null);
+    if (data) toast.success(`"${sub.name}" refreshed: ${subscriptionSummary(data.summary, zone)}`);
+    // A failed refresh is recorded on the subscription too
+    onChanged();
+  };
+
+  const setEvery = async every => {
+    setBusy('every');
+    await request(`/subscriptions/${sub.id}`, {
+      method: 'PUT',
+      body: { every: every || null },
+      failure: 'Could not change when it is refreshed',
+    });
+    setBusy(null);
+    onChanged();
+  };
+
+  const remove = async () => {
+    const yes = await confirm({
+      title: `Unsubscribe from "${sub.name}"?`,
+      body: 'Its events leave your calendar and its address is deleted from this server. Memories made from its events stay in Memories.',
+      confirmLabel: 'Unsubscribe',
+      danger: true,
+    });
+    if (!yes) return;
+    setBusy('remove');
+    const data = await request(`/subscriptions/${sub.id}`, {
+      method: 'DELETE',
+      failure: 'Could not unsubscribe',
+    });
+    setBusy(null);
+    if (data) onChanged();
+  };
+
+  return (
+    <li className="card space-y-2" data-testid="calendar-subscription">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 space-y-1">
+          <h3 className="font-semibold text-text-primary [overflow-wrap:anywhere]">{sub.name}</h3>
+          <p
+            className="text-sm text-text-secondary font-mono [overflow-wrap:anywhere]"
+            title="The address is kept as a secret: only its host and last characters are shown"
+          >
+            {sub.host}
+            {sub.tail && ` · ${sub.tail}`}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-1">
+          <button
+            type="button"
+            className={iconButton}
+            onClick={refresh}
+            disabled={Boolean(busy)}
+            aria-label={`Refresh ${sub.name}`}
+            title="Refresh now"
+            data-testid="calendar-subscription-refresh"
+          >
+            {busy === 'refresh' ? (
+              <Spinner size="sm" inline label="Refreshing" />
+            ) : (
+              <RefreshCw className="h-4 w-4" aria-hidden="true" />
+            )}
+          </button>
+          <button
+            type="button"
+            className={iconButton}
+            onClick={remove}
+            disabled={Boolean(busy)}
+            aria-label={`Unsubscribe from ${sub.name}`}
+            title="Unsubscribe"
+          >
+            {busy === 'remove' ? (
+              <Spinner size="sm" inline label="Unsubscribing" />
+            ) : (
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
+            )}
+          </button>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <label htmlFor={`calendar-every-${sub.id}`} className="text-sm text-text-secondary">
+          Refresh
+        </label>
+        <select
+          id={`calendar-every-${sub.id}`}
+          className="form-input min-h-[44px]"
+          value={sub.every || ''}
+          onChange={e => setEvery(e.target.value)}
+          disabled={Boolean(busy)}
+        >
+          <option value="">Only when I press Refresh</option>
+          {Object.entries(EVERY_LABELS).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </div>
+      <p className="text-xs text-text-tertiary">{status.schedule}</p>
+      {status.last && (
+        <p
+          className={`text-xs ${status.failed ? 'text-error' : 'text-text-tertiary'}`}
+          role={status.failed ? 'alert' : undefined}
+        >
+          {status.last}
+        </p>
+      )}
+    </li>
+  );
+};
+
+// Remote calendars the owner subscribes to by address: added here only, fetched once on adding, then by hand or on
+// the schedule they pick; their events are read-only
+const Subscriptions = ({ subscriptions, job, zone, onChanged }) => {
+  const { request } = usePluginApi();
+  const [url, setUrl] = useState('');
+  const [name, setName] = useState('');
+  const [every, setEvery] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const add = async e => {
+    e.preventDefault();
+    setBusy(true);
+    const data = await request('/subscriptions', {
+      method: 'POST',
+      body: {
+        url: url.trim(),
+        ...(name.trim() ? { name: name.trim() } : {}),
+        every: every || null,
+      },
+      failure: 'Could not subscribe',
+    });
+    setBusy(false);
+    if (!data) return;
+    setUrl('');
+    setName('');
+    setEvery('');
+    toast.success(
+      `Subscribed to "${data.subscription.name}": ${subscriptionSummary(data.summary, zone)}`,
+      { duration: 8000 }
+    );
+    onChanged();
+  };
+
+  return (
+    <section className="space-y-3" aria-labelledby="calendar-subscriptions-title">
+      <h2 id="calendar-subscriptions-title" className="text-lg font-semibold text-text-primary">
+        Subscriptions{' '}
+        {subscriptions.length > 0 && (
+          <span className="text-text-secondary">({subscriptions.length})</span>
+        )}
+      </h2>
+      <p className="text-sm text-text-secondary">
+        Add a calendar&apos;s address (an .ics or webcal:// link) to show its events beside yours,
+        read-only. The address often holds a private key, so it is stored encrypted on this server
+        and only its host and last characters are shown. It is fetched when you add it, when you
+        press Refresh, and on the schedule you pick (off until you do).
+      </p>
+      <form className="card space-y-3" onSubmit={add} data-testid="calendar-subscribe">
+        <div className="space-y-1">
+          <label htmlFor="calendar-subscribe-url" className="form-label">
+            Calendar address
+          </label>
+          <input
+            id="calendar-subscribe-url"
+            type="url"
+            inputMode="url"
+            className="form-input min-h-[44px]"
+            value={url}
+            onChange={e => setUrl(e.target.value)}
+            placeholder="https://calendar.example.org/….ics"
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={2048}
+            required
+          />
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="space-y-1">
+            <label htmlFor="calendar-subscribe-name" className="form-label">
+              Name (optional)
+            </label>
+            <input
+              id="calendar-subscribe-name"
+              className="form-input min-h-[44px]"
+              value={name}
+              onChange={e => setName(e.target.value)}
+              placeholder="Its host"
+              maxLength={80}
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="calendar-subscribe-every" className="form-label">
+              Refresh
+            </label>
+            <select
+              id="calendar-subscribe-every"
+              className="form-input min-h-[44px]"
+              value={every}
+              onChange={e => setEvery(e.target.value)}
+            >
+              <option value="">Only when I press Refresh</option>
+              {Object.entries(EVERY_LABELS).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <button
+          type="submit"
+          className="btn btn-primary min-h-[44px] disabled:opacity-50 inline-flex items-center gap-2"
+          disabled={busy || !url.trim()}
+          data-testid="calendar-subscribe-submit"
+        >
+          {busy ? (
+            <Spinner size="sm" inline label="Fetching the calendar" />
+          ) : (
+            <Rss className="h-4 w-4" aria-hidden="true" />
+          )}
+          Subscribe
+        </button>
+      </form>
+      {subscriptions.length === 0 ? (
+        <EmptyState
+          icon={Rss}
+          compact
+          title="No subscriptions"
+          hint="Nothing is fetched from anywhere until you add an address."
+        />
+      ) : (
+        <ul className="space-y-2">
+          {subscriptions.map(sub => (
+            <SubscriptionRow key={sub.id} sub={sub} zone={zone} job={job} onChanged={onChanged} />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+};
+
 // Local events with explicit time zones: upcoming ones offered to chat when a message is about time, a passed one
-// turned into a memory when the owner chooses, iCalendar in and out.
+// turned into a memory when the owner chooses, iCalendar in and out, remote calendars subscribed to.
 export default function CalendarPage() {
   const { json } = usePluginApi();
   const load = useCallback(signal => json('/events', { signal }), [json]);
@@ -829,6 +1120,7 @@ export default function CalendarPage() {
 
   const zone = data.settings.timeZone;
   const { upcoming, past } = splitEvents(data.events);
+  const names = Object.fromEntries(data.subscriptions.map(sub => [sub.id, sub.name]));
   return (
     <div className="space-y-6">
       {header}
@@ -856,10 +1148,16 @@ export default function CalendarPage() {
             icon={CalendarDays}
             compact
             title="Nothing coming up"
-            hint="Add an event above, or import a calendar file (.ics)."
+            hint="Add an event above, import a calendar file (.ics), or subscribe to a calendar below."
           />
         ) : (
-          <DayGroups events={upcoming} zone={zone} zones={zones} onChanged={refetch} />
+          <DayGroups
+            events={upcoming}
+            zone={zone}
+            zones={zones}
+            onChanged={refetch}
+            names={names}
+          />
         )}
       </section>
       {data.series.length > 0 && (
@@ -869,7 +1167,15 @@ export default function CalendarPage() {
           </h2>
           <ul className="space-y-2">
             {data.series.map(e => (
-              <EventRow key={e.id} event={e} zone={zone} zones={zones} onChanged={refetch} series />
+              <EventRow
+                key={e.id}
+                event={e}
+                zone={zone}
+                zones={zones}
+                onChanged={refetch}
+                series
+                from={names[e.subscriptionId]}
+              />
             ))}
           </ul>
         </section>
@@ -889,6 +1195,7 @@ export default function CalendarPage() {
             zone={zone}
             zones={zones}
             onChanged={refetch}
+            names={names}
           />
           {past.length > pastShown && (
             <button
@@ -901,6 +1208,12 @@ export default function CalendarPage() {
           )}
         </section>
       )}
+      <Subscriptions
+        subscriptions={data.subscriptions}
+        job={data.subscriptionJob}
+        zone={zone}
+        onChanged={refetch}
+      />
     </div>
   );
 }

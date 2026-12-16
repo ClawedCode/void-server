@@ -60,3 +60,24 @@ test('a stored rule fills the choices, and one they cannot show is kept as it is
   assert.equal(repeatFields(stored({ freq: 'MONTHLY', byDay: ['2MO'] }), '2026-12-16').repeat, 'custom', 'not the first date\'s weekday')
   assert.equal(repeatFields(null, '2026-12-16').repeat, 'none')
 })
+
+test('describes a subscription: its schedule, a paused job, failures and the last refresh', async () => {
+  const { subscriptionStatus, subscriptionSummary, EVERY_LABELS } = await load()
+  const zone = 'Europe/Berlin'
+  const ok = { ok: true, at: '2026-12-15T12:00:00Z', events: 4, repeating: 1, flagged: 1, zonesAssumed: 2, skipped: { cancelled: 1 } }
+  assert.equal(subscriptionSummary(ok, zone), '4 events · 1 repeating · 2 times without a known zone read in Europe/Berlin · 1 flagged · 1 skipped (cancelled)')
+  assert.equal(subscriptionSummary({ events: 1, truncated: true }, zone), '1 event · not every event read')
+  assert.deepEqual(subscriptionStatus({ every: null, lastResult: ok }, { zone, job: { enabled: true } }), {
+    schedule: 'Refreshed only when you press Refresh',
+    last: 'Last refreshed Tue 15 Dec, 13:00: 4 events · 1 repeating · 2 times without a known zone read in Europe/Berlin · 1 flagged · 1 skipped (cancelled)',
+    failed: false
+  })
+  const failing = { every: 'daily', nextAt: '2026-12-17T12:00:00Z', failures: 2, lastResult: { ok: false, at: '2026-12-15T12:00:00Z', message: "The calendar's server answered 503" } }
+  assert.deepEqual(subscriptionStatus(failing, { zone, job: { enabled: true } }), {
+    schedule: 'Refreshes daily, next after Thu 17 Dec, 13:00 (later than usual after 2 failures)',
+    last: "Last refresh failed Tue 15 Dec, 13:00: The calendar's server answered 503",
+    failed: true
+  })
+  assert.match(subscriptionStatus(failing, { zone, job: { enabled: false } }).schedule, /paused under Settings › Jobs/)
+  assert.deepEqual(Object.keys(EVERY_LABELS), ['hourly', '6h', 'daily', 'weekly'])
+})

@@ -1,8 +1,10 @@
 // Owner-only API under /api/calendar:
 //
-//   GET    /events                   { settings, events, series, windowDays, capped } one-off events and the occurrences
-//                                     of repeating ones from 31 days back to 31 days ahead, labelled in the owner's
-//                                     zone, soonest first; every repeating event with its next occurrence
+//   GET    /events                   { settings, events, series, windowDays, capped, subscriptions, subscriptionJob }
+//                                     one-off events and the occurrences of repeating ones from 31 days back to 31
+//                                     days ahead, labelled in the owner's zone, soonest first; every repeating event
+//                                     with its next occurrence; the owner's own events and those of their
+//                                     subscriptions (`subscriptionId` set: read-only); the subscriptions and their job
 //   POST   /events                   { title, notes?, allDay, date, time?, endDate?, endTime?, timeZone?, repeat? } add one
 //   PUT    /events/:id               the same fields: change one (its memory, if any, is not changed)
 //   DELETE /events/:id               delete one, every occurrence of a repeating one (memories stay)
@@ -10,19 +12,28 @@
 //   DELETE /events/:id/skipped       bring back every skipped occurrence of a repeating event
 //   PUT    /settings                 { timeZone } the zone labels, all-day events and chat use
 //   POST   /import                   { ics } add the events of a calendar file (text, at most 1 MiB) -> summary
-//   GET    /export.ics               every event as a calendar file
+//   GET    /export.ics               the owner's own events as a calendar file (not their subscriptions')
 //   GET    /events/:id/memory        ?on= the memory a passed event (one occurrence of a repeating one) becomes
 //   POST   /events/:id/remembered    { memoryId, on? } record that it became that memory
+//   GET    /subscriptions            { subscriptions, intervals, job } the remote calendars subscribed to (host and a
+//                                     masked tail of each address, never the address)
+//   POST   /subscriptions            { url, name?, every? } subscribe: fetched once now, kept when that works
+//   PUT    /subscriptions/:id        { name?, every? } rename, or refresh on a schedule (every: null for only by hand)
+//   POST   /subscriptions/:id/refresh  fetch it again now, replacing its events
+//   DELETE /subscriptions/:id        unsubscribe: its address and events go, memories made from them stay
 //
-// Changes are audited (plugin.calendar.event.create|update|delete|skip|unskip|remember, .import, .export, .settings)
-// with ids, dates, counts and changed keys, never titles or notes. Nothing here runs on its own.
+// Changes are audited (plugin.calendar.event.create|update|delete|skip|unskip|remember, .import, .export, .settings,
+// .subscription.add|update|refresh|remove) with ids, dates, counts, hosts and changed keys, never titles, notes or a
+// subscription's address. Nothing here runs on its own (scheduled refreshes are the subscriptions job's).
 const { MAX_EVENTS } = require('./store')
 const ev = require('./events')
 const recurrence = require('./recurrence')
 const { parseIcs, toIcs } = require('./ics')
 const time = require('./time')
+const { publicView, EVERY, JOB } = require('./subscriptions')
 
 const IMPORTS_PER_MINUTE = 10
+const FETCHES_PER_MINUTE = 10
 const MEMORY_ID = /^mem_cal_[0-9a-f]{12}(?:_\d{8})?$/
 // How far back and ahead the page is shown the occurrences of repeating events, at most how many, and how many rule
 // periods one request may walk to find them and each repeating event's next occurrence
@@ -34,29 +45,41 @@ const REQUEST_PERIODS = 100_000
 // longer belong to it
 const shapeKey = (e) => JSON.stringify([e.allDay, e.start, e.end, e.timeZone, e.startDate, e.endDate, e.repeat || null])
 
-function createRouter ({ express, store, lib, audit, requireOwner, now = () => Date.now() }) {
-  const { assertSafeId, rateLimit, HttpError, detectInjection, neutralizeText } = lib
+// The subscriptions job as the page shows it
+const jobOf = (status) => status && { enabled: status.enabled, running: status.running, nextRun: status.nextRun, lastRun: status.lastRun }
+
+function createRouter ({ express, store, subscriptions, schedule, lib, audit, requireOwner, now = () => Date.now() }) {
+  const { assertSafeId, rateLimit, HttpError, neutralizeText } = lib
   const router = express.Router()
   router.use(requireOwner)
 
-  const importLimit = rateLimit({
+  const limitOf = (limit, error) => rateLimit({
     windowMs: 60_000,
-    limit: IMPORTS_PER_MINUTE,
+    limit,
     standardHeaders: true,
     legacyHeaders: false,
     validate: { xForwardedForHeader: false },
-    handler: (req, res) => res.status(429).json({ success: false, error: 'Too many imports; try again in a minute' })
+    handler: (req, res) => res.status(429).json({ success: false, error })
   })
+  const importLimit = limitOf(IMPORTS_PER_MINUTE, 'Too many imports; try again in a minute')
+  const fetchLimit = limitOf(FETCHES_PER_MINUTE, 'Too many subscription fetches; try again in a minute')
 
   const view = async (event) => {
     const zone = await store.zone()
     return event.repeat ? ev.seriesViewOf(event, { zone, now: now(), budget: recurrence.budgetOf(REQUEST_PERIODS) }) : ev.viewOf(event, { zone, now: now() })
   }
-  const eventOf = async (raw) => {
-    const event = await store.get(assertSafeId(raw))
+  // An event of the owner's or of a subscription; `own` refuses a subscription's, which is read-only
+  const eventOf = async (raw, { own = false } = {}) => {
+    const id = assertSafeId(raw)
+    const event = (await store.get(id)) || (await subscriptions.getEvent(id))
     if (!event) throw new HttpError(404, 'No such event')
+    if (own && event.subscriptionId) throw new HttpError(403, 'This event comes from a subscribed calendar: it is read-only')
     return event
   }
+  // Change an event where it is kept: fn(event) changes it in place and returns the result
+  const updateEvent = (event, fn) => (event.subscriptionId
+    ? subscriptions.updateEvent(event.id, fn)
+    : store.update((data) => fn(findIn(data, event.id))))
   const byStart = (zone) => (a, b) => ev.startsAt(a, zone) - ev.startsAt(b, zone)
   const findIn = (data, id) => {
     const found = data.events.find(e => e.id === id)
@@ -78,7 +101,8 @@ function createRouter ({ express, store, lib, audit, requireOwner, now = () => D
   }
 
   router.get('/events', async (req, res) => {
-    const { settings, events } = await store.load()
+    const { settings, events: own } = await store.load()
+    const events = [...own, ...await subscriptions.events()]
     const zone = settings.timeZone
     const t = now()
     const repeating = events.filter(e => e.repeat)
@@ -92,7 +116,9 @@ function createRouter ({ express, store, lib, audit, requireOwner, now = () => D
       events: [...events.filter(e => !e.repeat), ...occurrences].sort(byStart(zone)).map(e => ev.viewOf(e, { zone, now: t, series: series.get(e.id) || e })),
       series: seriesViews,
       windowDays: WINDOW_DAYS,
-      capped: capped || budget.out
+      capped: capped || budget.out,
+      subscriptions: (await subscriptions.list()).map(publicView),
+      subscriptionJob: jobOf(schedule?.get(JOB.id))
     })
   })
 
@@ -115,7 +141,7 @@ function createRouter ({ express, store, lib, audit, requireOwner, now = () => D
   })
 
   router.put('/events/:id', async (req, res) => {
-    const { id } = await eventOf(req.params.id)
+    const { id } = await eventOf(req.params.id, { own: true })
     const body = req.body || {}
     const text = ev.textFromInput(body, { HttpError })
     const times = ev.timesFromInput(body, { zone: await store.zone(), HttpError })
@@ -139,14 +165,14 @@ function createRouter ({ express, store, lib, audit, requireOwner, now = () => D
   })
 
   router.delete('/events/:id', async (req, res) => {
-    const { id } = await eventOf(req.params.id)
+    const { id } = await eventOf(req.params.id, { own: true })
     await store.update((data) => { data.events = data.events.filter(e => e.id !== id) })
     audit(req, 'event.delete', id, {})
     res.json({ success: true })
   })
 
   router.post('/events/:id/skip', async (req, res) => {
-    const { id } = await eventOf(req.params.id)
+    const { id } = await eventOf(req.params.id, { own: true })
     const { on } = req.body || {}
     const event = await store.update((data) => {
       const found = repeatingOf(data, id)
@@ -161,7 +187,7 @@ function createRouter ({ express, store, lib, audit, requireOwner, now = () => D
   })
 
   router.delete('/events/:id/skipped', async (req, res) => {
-    const { id } = await eventOf(req.params.id)
+    const { id } = await eventOf(req.params.id, { own: true })
     let count = 0
     const event = await store.update((data) => {
       const found = repeatingOf(data, id)
@@ -191,9 +217,7 @@ function createRouter ({ express, store, lib, audit, requireOwner, now = () => D
     const zone = await store.zone()
     const parsed = parseIcs(ics, { zone, HttpError })
     const at = new Date(now()).toISOString()
-    // Someone else's text: core's plugin-text neutralisation, then the plugin's own cleaning and caps
-    const clean = (text, max) => ev.cleanText(neutralizeText(text), max)
-    const signalsOf = (title, notes) => [...new Set(detectInjection(`${title}\n${notes}`).signals.map(s => s.code))].sort()
+    const text = ev.fileText(lib)
     const summary = await store.update((data) => {
       const known = new Set(data.events.map(e => e.uid))
       const sameAs = new Set(data.events.map(e => `${e.title}|${e.start || e.startDate}`))
@@ -202,31 +226,14 @@ function createRouter ({ express, store, lib, audit, requireOwner, now = () => D
       let flagged = 0
       let repeating = 0
       for (const raw of parsed.events) {
-        const title = clean(raw.title, ev.MAX_TITLE) || 'Untitled event'
-        const notes = clean(raw.notes, ev.MAX_NOTES)
-        const key = `${title}|${raw.start || raw.startDate}`
+        const event = ev.eventFromFile(raw, { id: ev.newId(), source: 'ics', at, text })
+        const key = `${event.title}|${raw.start || raw.startDate}`
         if ((raw.uid && known.has(raw.uid)) || (!raw.uid && sameAs.has(key))) { duplicates++; continue }
         if (data.events.length >= MAX_EVENTS) break
-        const id = ev.newId()
-        const signals = signalsOf(title, notes)
-        const times = { allDay: raw.allDay, start: raw.start, end: raw.end, timeZone: raw.timeZone, startDate: raw.startDate, endDate: raw.endDate }
-        const series = raw.repeat
-          ? {
-              exdates: raw.exdates,
-              // A changed occurrence's text is someone else's too, flagged on its own
-              overrides: Object.fromEntries(Object.entries(raw.overrides).map(([date, o]) => {
-                const t = clean(o.title, ev.MAX_TITLE)
-                const n = clean(o.notes, ev.MAX_NOTES)
-                return [date, { allDay: o.allDay, start: o.start, end: o.end, timeZone: o.timeZone, startDate: o.startDate, endDate: o.endDate, title: t, notes: n, signals: signalsOf(t, n) }]
-              })),
-              remembered: {}
-            }
-          : {}
-        if (signals.length || Object.values(series.overrides || {}).some(o => o.signals.length)) flagged++
+        if (ev.isFlagged(event)) flagged++
         if (raw.repeat) repeating++
-        const uid = raw.uid || `${id}@void-server`
-        data.events.push({ id, uid, title, notes, ...times, repeat: raw.repeat, ...series, source: 'ics', signals, createdAt: at, updatedAt: at, memoryId: null, rememberedAt: null })
-        known.add(uid)
+        data.events.push(event)
+        known.add(event.uid)
         sameAs.add(key)
         imported++
       }
@@ -255,11 +262,11 @@ function createRouter ({ express, store, lib, audit, requireOwner, now = () => D
   })
 
   router.post('/events/:id/remembered', async (req, res) => {
-    const { id } = await eventOf(req.params.id)
+    const target = await eventOf(req.params.id)
+    const { id } = target
     const { memoryId, on } = req.body || {}
     const zone = await store.zone()
-    const event = await store.update((data) => {
-      const found = findIn(data, id)
+    const event = await updateEvent(target, (found) => {
       const item = occurrenceOf(found, on)
       const refusal = ev.rememberRefusal(item, { zone, now: now(), HttpError })
       if (refusal) throw refusal
@@ -278,6 +285,39 @@ function createRouter ({ express, store, lib, audit, requireOwner, now = () => D
       ? ev.viewOf(recurrence.occurrenceOn(event, on), { zone, now: now(), series: event })
       : await view(event)
     res.json({ success: true, event: shown })
+  })
+
+  router.get('/subscriptions', async (req, res) => res.json({
+    success: true,
+    subscriptions: (await subscriptions.list()).map(publicView),
+    intervals: EVERY,
+    job: jobOf(schedule?.get(JOB.id))
+  }))
+
+  router.post('/subscriptions', fetchLimit, async (req, res) => {
+    const { url, name, every = null } = req.body || {}
+    const { subscription, summary } = await subscriptions.add({ url, name, every })
+    audit(req, 'subscription.add', subscription.id, { host: subscription.host, every, events: summary.events, flagged: summary.flagged })
+    res.status(201).json({ success: true, subscription: publicView(subscription), summary })
+  })
+
+  router.put('/subscriptions/:id', async (req, res) => {
+    const { name, every } = req.body || {}
+    const subscription = await subscriptions.update(req.params.id, { name, every })
+    audit(req, 'subscription.update', subscription.id, { keys: ['name', 'every'].filter(k => req.body?.[k] !== undefined), every: subscription.every })
+    res.json({ success: true, subscription: publicView(subscription) })
+  })
+
+  router.post('/subscriptions/:id/refresh', fetchLimit, async (req, res) => {
+    const { subscription, summary } = await subscriptions.refresh(req.params.id)
+    audit(req, 'subscription.refresh', subscription.id, { events: summary.events, flagged: summary.flagged })
+    res.json({ success: true, subscription: publicView(subscription), summary })
+  })
+
+  router.delete('/subscriptions/:id', async (req, res) => {
+    const subscription = await subscriptions.remove(req.params.id)
+    audit(req, 'subscription.remove', subscription.id, {})
+    res.json({ success: true })
   })
 
   router.use(lib.createErrorHandler({ fields: (err) => (err.memoryId ? { memoryId: err.memoryId } : {}) }))

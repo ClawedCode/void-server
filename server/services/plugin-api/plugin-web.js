@@ -1,7 +1,7 @@
 // The `web` plugin capability (ctx.services.web): fetch a public web page as text, through the SSRF-safe fetch
 // (server/lib/safe-fetch.js).
 //
-//   fetch(url, { accept, maxBytes, timeoutMs, signal, redirectHosts }) -> { ok, status, url, contentType, etag, lastModified, text }
+//   fetch(url, { accept, maxBytes, timeoutMs, signal, redirectHosts, secretUrl }) -> { ok, status, url, contentType, etag, lastModified, text }
 //
 // Only GET, only public http(s) addresses on the default ports (checked again after DNS and on every redirect),
 // only text answers (text/*, JSON, XML, XHTML), at most 5 MiB (2 MiB by default) within 30 s (15 s by default). The
@@ -10,6 +10,8 @@
 // the fetch's `code` (invalid-url 400, refused 403, redirect-refused 403 (a redirect to a host outside
 // `redirectHosts`), too-large 413, unsupported-type 415, rate-limited 429,
 // timeout 504, anything else 502). An HTTP error status is not an error: `ok` is false and `status` says which.
+// `secretUrl: true` marks an address that is itself a secret (a calendar feed with a token in it): the request log
+// line names only its host.
 const { HttpError } = require('../../lib/http-error')
 const { createSafeFetch, SafeFetchError } = require('../../lib/safe-fetch')
 const { logResponse } = require('../../lib/http-client')
@@ -69,7 +71,7 @@ function createPluginWeb (pluginName, { safeFetch = createSafeFetch().safeFetch,
     window.count++
   }
 
-  const fetchText = async (url, { accept = DEFAULT_ACCEPT, maxBytes, timeoutMs, signal, redirectHosts } = {}) => {
+  const fetchText = async (url, { accept = DEFAULT_ACCEPT, maxBytes, timeoutMs, signal, redirectHosts, secretUrl = false } = {}) => {
     if (typeof url !== 'string' || url.length > 2048) throw Object.assign(new HttpError(400, 'web.fetch: url must be text of at most 2048 characters'), { code: 'invalid-url' })
     if (typeof accept !== 'string' || accept.length > 200 || /[\r\n]/.test(accept)) throw new HttpError(400, 'web.fetch: accept must be one header value of at most 200 characters')
     const limits = {
@@ -89,7 +91,7 @@ function createPluginWeb (pluginName, { safeFetch = createSafeFetch().safeFetch,
         throw Object.assign(new HttpError(STATUS_BY_CODE[err.code] || 502, err.message), { code: err.code })
       })
       .finally(() => { inFlight-- })
-    log('GET', result.url, result.status, now() - started)
+    log('GET', secretUrl ? `${new URL(result.url).origin}/` : result.url, result.status, now() - started)
     if (result.ok && !isTextType(result.contentType)) {
       throw Object.assign(new HttpError(415, `Not a text page (${result.contentType.split(';')[0].slice(0, 60) || 'no content type'})`), { code: 'unsupported-type' })
     }
