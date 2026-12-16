@@ -1,13 +1,15 @@
 // VTIMEZONE components for export, built from the runtime's zone data (Intl). A repeating timed event is exported in
 // its own zone (DTSTART;TZID=Europe/Berlin:20261216T090000) so another calendar keeps its wall-clock time across
 // daylight-saving changes, and RFC 5545 asks for a VTIMEZONE for every TZID used. Each year's offset changes are found
-// by sampling the zone once a day and narrowing to the second; runs of consecutive years whose changes follow the same
-// yearly rule (month, nth or last weekday, local time, offsets) become one observance with an RRULE, and a change
-// that follows no rule is listed by itself. At most 100 years are read, and each zone and year once per process.
+// by sampling the zone once a week and narrowing to the second (two changes within one week, which no zone has made
+// in recent decades, would be missed); runs of consecutive years whose changes follow the same yearly rule (month, nth
+// or last weekday, local time, offsets) become one observance with an RRULE, and a change that follows no rule is
+// listed by itself. At most 100 years are read; each finished definition is kept per zone and years.
 const time = require('./time')
 
 const { DAY_MS } = time
 const MAX_YEARS = 100
+const STEP_MS = 7 * DAY_MS
 const DAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA']
 
 /** The zone's offset from UTC at instant `ms`, in ms (wall clock minus UTC) */
@@ -27,7 +29,7 @@ function changesIn (zone, year) {
   let at = Date.UTC(year, 0, 1)
   let off = offsetAt(at, zone)
   while (at < end) {
-    const next = Math.min(at + DAY_MS, end)
+    const next = Math.min(at + STEP_MS, end)
     const nextOff = offsetAt(next, zone)
     if (nextOff !== off) {
       let [lo, hi] = [at, next]
@@ -65,11 +67,21 @@ function signature ({ at, from, to }) {
   return { key: `${to > from ? 'DAYLIGHT' : 'STANDARD'}|${f.month}|${f.weekday}|${f.hms}|${from}|${to}`, kind: to > from ? 'DAYLIGHT' : 'STANDARD', local: f, ords, at, from, to }
 }
 
+const built = new Map()
 /**
  * The VTIMEZONE lines for `zone`, covering `firstYear` to `lastYear` (the last run of yearly changes is left open,
  * so later years follow it)
  */
 function vtimezone (zone, { firstYear, lastYear }) {
+  const key = `${zone}|${firstYear}|${lastYear}`
+  if (!built.has(key)) {
+    if (built.size > 1000) built.clear()
+    built.set(key, build(zone, { firstYear, lastYear }))
+  }
+  return built.get(key)
+}
+
+function build (zone, { firstYear, lastYear }) {
   const from = Math.max(firstYear, lastYear - MAX_YEARS + 1)
   const runs = []
   let open = []

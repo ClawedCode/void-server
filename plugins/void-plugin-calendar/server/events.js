@@ -143,15 +143,17 @@ function viewOf (item, { zone, now, series = item }) {
 
 /**
  * A repeating event as the page's list of them gets it: its first occurrence's labels, how it repeats, its next
- * occurrence (null once it has ended), and how many of its occurrences were skipped, changed and remembered
+ * occurrence (null once it has ended; nextKnown false when the request's `budget` ran out first), and how many of its
+ * occurrences were skipped, changed and remembered
  */
-function seriesViewOf (event, { zone, now }) {
-  const next = recurrence.nextOccurrence(event, { now, zone })
+function seriesViewOf (event, { zone, now, budget = null }) {
+  const { occurrence: next, known } = recurrence.nextOccurrence(event, { now, zone, budget })
   return {
     ...viewOf(event, { zone, now }),
-    passed: !next,
+    passed: known && !next,
     ongoing: false,
     next: next ? { occurrence: next.occurrence, when: whenLabel(next, zone), changed: next.changed } : null,
+    nextKnown: known,
     skipped: event.exdates?.length || 0,
     changes: Object.keys(event.overrides || {}).length,
     rememberedCount: Object.keys(event.remembered || {}).length

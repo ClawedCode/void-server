@@ -24,9 +24,11 @@ const time = require('./time')
 
 const IMPORTS_PER_MINUTE = 10
 const MEMORY_ID = /^mem_cal_[0-9a-f]{12}(?:_\d{8})?$/
-// How far back and ahead the page is shown the occurrences of repeating events, and at most how many
+// How far back and ahead the page is shown the occurrences of repeating events, at most how many, and how many rule
+// periods one request may walk to find them and each repeating event's next occurrence
 const WINDOW_DAYS = 31
 const MAX_OCCURRENCES = 2000
+const REQUEST_PERIODS = 100_000
 
 // What decides where a repeating event's occurrences fall: when they change, its skipped and changed occurrences no
 // longer belong to it
@@ -48,7 +50,7 @@ function createRouter ({ express, store, lib, audit, requireOwner, now = () => D
 
   const view = async (event) => {
     const zone = await store.zone()
-    return event.repeat ? ev.seriesViewOf(event, { zone, now: now() }) : ev.viewOf(event, { zone, now: now() })
+    return event.repeat ? ev.seriesViewOf(event, { zone, now: now(), budget: recurrence.budgetOf(REQUEST_PERIODS) }) : ev.viewOf(event, { zone, now: now() })
   }
   const eventOf = async (raw) => {
     const event = await store.get(assertSafeId(raw))
@@ -81,14 +83,16 @@ function createRouter ({ express, store, lib, audit, requireOwner, now = () => D
     const t = now()
     const repeating = events.filter(e => e.repeat)
     const series = new Map(repeating.map(e => [e.id, e]))
-    const { occurrences, capped } = recurrence.occurrencesIn(repeating, { from: t - WINDOW_DAYS * time.DAY_MS, to: t + WINDOW_DAYS * time.DAY_MS, zone, limit: MAX_OCCURRENCES })
+    const budget = recurrence.budgetOf(REQUEST_PERIODS)
+    const { occurrences, capped } = recurrence.occurrencesIn(repeating, { from: t - WINDOW_DAYS * time.DAY_MS, to: t + WINDOW_DAYS * time.DAY_MS, zone, limit: MAX_OCCURRENCES, budget })
+    const seriesViews = repeating.sort(byStart(zone)).map(e => ev.seriesViewOf(e, { zone, now: t, budget }))
     res.json({
       success: true,
       settings,
       events: [...events.filter(e => !e.repeat), ...occurrences].sort(byStart(zone)).map(e => ev.viewOf(e, { zone, now: t, series: series.get(e.id) || e })),
-      series: repeating.sort(byStart(zone)).map(e => ev.seriesViewOf(e, { zone, now: t })),
+      series: seriesViews,
       windowDays: WINDOW_DAYS,
-      capped
+      capped: capped || budget.out
     })
   })
 

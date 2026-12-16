@@ -127,10 +127,47 @@ test('expansion is bounded: an old daily rule is cheap to read today, and a quer
   assert.equal(all.occurrences.length, 3)
   assert.equal(all.capped, true)
   // A count rule far in the past has ended; the next occurrence of a live one is found
-  assert.equal(r.nextOccurrence(timed('2000-01-01T12:00:00.000Z', 'UTC', rule({ freq: 'YEARLY', count: 3 })), { now: Date.parse('2026-12-16T00:00:00Z'), zone: 'UTC' }), null)
-  assert.equal(r.nextOccurrence(old, { now: Date.parse('2026-12-16T13:00:00Z'), zone: 'UTC' }).start, '2026-12-17T12:00:00.000Z')
+  assert.deepEqual(r.nextOccurrence(timed('2000-01-01T12:00:00.000Z', 'UTC', rule({ freq: 'YEARLY', count: 3 })), { now: Date.parse('2026-12-16T00:00:00Z'), zone: 'UTC' }), { occurrence: null, known: true })
+  assert.equal(r.nextOccurrence(old, { now: Date.parse('2026-12-16T13:00:00Z'), zone: 'UTC' }).occurrence.start, '2026-12-17T12:00:00.000Z')
   // Every 1000 years: nothing in range, found quickly
-  assert.equal(r.nextOccurrence(timed('2026-01-01T12:00:00.000Z', 'UTC', rule({ freq: 'YEARLY', interval: 1000 })), { now: Date.parse('2026-12-16T00:00:00Z'), zone: 'UTC' }), null)
+  assert.equal(r.nextOccurrence(timed('2026-01-01T12:00:00.000Z', 'UTC', rule({ freq: 'YEARLY', interval: 1000 })), { now: Date.parse('2026-12-16T00:00:00Z'), zone: 'UTC' }).occurrence, null)
+})
+
+test('a rule that never matches stops after 120 empty periods; a request\'s budget bounds the work across events', () => {
+  const never = (i) => allDay('2026-01-01', '2026-01-01', rule({ freq: 'MONTHLY', byMonthDay: [1, 2, 3, 4, 5, 6, 7], byDay: ['2MO', '3TU', '4SU'], count: i % 2 ? 5000 : null }), { id: `evt_${String(i).padStart(12, '0')}` })
+  const events = Array.from({ length: 1000 }, (_, i) => never(i))
+  const started = Date.now()
+  const now = Date.parse('2026-12-16T00:00:00Z')
+  const nexts = events.map(e => r.nextOccurrence(e, { now, zone: 'UTC' }))
+  assert.ok(nexts.every(n => n.known && n.occurrence === null), 'ended')
+  assert.ok(Date.now() - started < 3000, `took ${Date.now() - started} ms`)
+  // A small budget runs out part way: what it could not work out is said to be unknown, never "ended"
+  const budget = r.budgetOf(500)
+  const some = events.map(e => r.nextOccurrence({ ...e, repeat: { ...e.repeat, interval: 2 } }, { now, zone: 'UTC', budget }))
+  assert.equal(budget.out, true)
+  assert.equal(some.at(-1).known, false)
+  const res = r.occurrencesIn([timed('2026-12-01T09:00:00.000Z', 'UTC', rule({ freq: 'DAILY' }))], { ...window('2026-12-01T00:00:00Z', '2027-01-01T00:00:00Z'), limit: 100, budget: r.budgetOf(5) })
+  assert.equal(res.capped, true)
+  assert.ok(res.occurrences.length <= 5)
+})
+
+test('capping keeps the soonest occurrences whatever order events are stored in; the next one is the soonest to start', () => {
+  const daily = Array.from({ length: 20 }, (_, i) => timed('2026-12-10T20:00:00.000Z', 'UTC', rule({ freq: 'DAILY' }), { id: `evt_${String(i).padStart(12, '0')}` }))
+  const dentist = timed('2026-12-17T09:00:00.000Z', 'UTC', null, { title: 'Dentist' })
+  const res = r.occurrencesIn([...daily, dentist], { ...window('2026-12-16T12:00:00Z', '2026-12-23T12:00:00Z'), limit: 30 })
+  assert.equal(res.capped, true)
+  assert.equal(res.occurrences.length, 30)
+  assert.ok(res.occurrences.some(o => o.title === 'Dentist'), 'the soonest are kept')
+  assert.ok(res.occurrences.every(o => Date.parse(o.start) <= Date.parse('2026-12-17T20:00:00Z')))
+
+  // Weekly on Mondays, 28 Dec skipped, the 21 Dec occurrence moved to Wed 20 Jan: after 22 Dec the next is 4 Jan, not 20 Jan
+  const moved = timed('2026-12-07T09:00:00.000Z', 'UTC', rule({ freq: 'WEEKLY' }), {
+    overrides: { '2026-12-21': { allDay: false, start: '2027-01-20T09:00:00.000Z', end: null, timeZone: 'UTC', title: '', notes: '', signals: [] } },
+    exdates: ['2026-12-28']
+  })
+  assert.equal(r.nextOccurrence(moved, { now: Date.parse('2026-12-22T00:00:00Z'), zone: 'UTC' }).occurrence.start, '2027-01-04T09:00:00.000Z', 'the moved one (20 Jan) is not the soonest')
+  assert.equal(r.nextOccurrence(moved, { now: Date.parse('2027-01-12T00:00:00Z'), zone: 'UTC' }).occurrence.start, '2027-01-18T09:00:00.000Z')
+  assert.equal(r.nextOccurrence(moved, { now: Date.parse('2027-01-19T00:00:00Z'), zone: 'UTC' }).occurrence.start, '2027-01-20T09:00:00.000Z', 'then the moved one')
 })
 
 test('rule text: the subset is read, anything else is named', () => {

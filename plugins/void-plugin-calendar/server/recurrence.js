@@ -28,6 +28,9 @@ const KNOWN_PARTS = new Set(['FREQ', 'INTERVAL', 'COUNT', 'UNTIL', 'BYDAY', 'BYM
 const MAX_INTERVAL = 1000
 const MAX_COUNT = 5000
 const MAX_PERIODS = 20_000
+// A rule that makes no occurrence in this many periods in a row is taken to make no more (no rule in the subset that
+// can still match leaves such a gap: a monthly one is ten years, a yearly one 120)
+const MAX_EMPTY_PERIODS = 120
 const MAX_EXDATES = 1000
 const MAX_OVERRIDES = 500
 const BYDAY = /^([+-]?\d{1,2})?(SU|MO|TU|WE|TH|FR|SA)$/
@@ -218,15 +221,26 @@ function compile (rule, startDate) {
 }
 
 /**
- * The days (day numbers) the rule makes in [fromDay, toDay], in order: the first date always (RFC 5545: DTSTART is
- * the first occurrence), then each period's dates after it. Walks at most MAX_PERIODS periods.
+ * A budget of periods for one request, shared by every event it expands: once spent, expansion stops and the request
+ * says so (`out`), so no number of events and no rule can make a request expensive.
  */
-function * ruleDays (c, fromDay, toDay) {
+const budgetOf = (periods) => ({ left: periods, out: false })
+
+/**
+ * The days (day numbers) the rule makes in [fromDay, toDay], in order: the first date always (RFC 5545: DTSTART is
+ * the first occurrence), then each period's dates after it. Walks at most MAX_PERIODS periods, stops after
+ * MAX_EMPTY_PERIODS empty ones in a row, and spends one of `budget`'s periods for each (stopping when it is out).
+ */
+function * ruleDays (c, fromDay, toDay, budget = null) {
   if (fromDay <= c.S && c.S <= toDay) yield c.S
   const begin = Math.max(fromDay, c.S)
-  for (let p = Math.max(0, c.of(begin)), walked = 0; walked < MAX_PERIODS; p++, walked++) {
+  let empty = 0
+  for (let p = Math.max(0, c.of(begin)), walked = 0; walked < MAX_PERIODS && empty < MAX_EMPTY_PERIODS; p++, walked++) {
     if (c.start(p) > toDay) return
-    for (const d of c.days(p).sort((a, b) => a - b)) {
+    if (budget && --budget.left < 0) { budget.out = true; return }
+    const days = c.days(p)
+    empty = days.length ? 0 : empty + 1
+    for (const d of days.sort((a, b) => a - b)) {
       if (d <= c.S || d < begin) continue
       if (d > toDay) return
       yield d
@@ -234,9 +248,10 @@ function * ruleDays (c, fromDay, toDay) {
   }
 }
 
-// A rule's compiled form and its last day (COUNT walked once from the start), kept per rule and first date
+// A rule's compiled form and its last day (COUNT walked once from the start), kept per rule and first date. null when
+// `budget` ran out while counting (nothing is kept then)
 const compiledCache = new Map()
-function compiled (rule, startDate) {
+function compiled (rule, startDate, budget = null) {
   const key = `${startDate}|${JSON.stringify(rule)}`
   let hit = compiledCache.get(key)
   if (!hit) {
@@ -245,10 +260,11 @@ function compiled (rule, startDate) {
     if (rule.count !== null) {
       let n = 0
       let lastSeen = c.S
-      for (const d of ruleDays(c, c.S, lastDay)) {
+      for (const d of ruleDays(c, c.S, lastDay, budget)) {
         lastSeen = d
         if (++n >= rule.count) break
       }
+      if (budget?.out) return null
       lastDay = Math.min(lastDay, lastSeen)
     }
     hit = { ...c, lastDay }
@@ -313,21 +329,26 @@ function occurrenceOf (event, shape, key) {
   return { ...series, ...times, ...own, occurrence: key, changed: Boolean(changed), memoryId: remembered?.[key] || null, rememberedAt: null }
 }
 
+// The first day whose occurrence can still overlap an instant: that instant's day in the zone the rule's days are in,
+// less the occurrence's length and a day
+const firstDayFor = (shape, at, zone) =>
+  dayNumber(time.dateIn(at, shape.allDay ? zone : shape.zone)) - (shape.allDay ? shape.span + 1 : Math.ceil((shape.duration || 0) / DAY_MS) + 1)
+
 /**
  * The occurrences of a repeating event that overlap [from, to) (instants), soonest first, with its exceptions skipped
  * and its changed occurrences in place (one moved into the window from a date outside it included):
- * { occurrences, capped }. `zone` is the owner's (all-day events); at most `limit` occurrences.
+ * { occurrences, capped }. `zone` is the owner's (all-day events); at most `limit` occurrences; `budget` is the
+ * request's (capped when it ran out).
  */
-function expand (event, { from, to, zone, limit = Infinity }) {
+function expand (event, { from, to, zone, limit = Infinity, budget = null }) {
   const shape = shapeOf(event)
-  const c = compiled(event.repeat, shape.startDate)
+  const c = compiled(event.repeat, shape.startDate, budget)
+  if (!c) return { occurrences: [], capped: true }
   const skipped = new Set(event.exdates || [])
   const overrides = event.overrides || {}
   const window = { from, to, zone }
-  const daysZone = shape.allDay ? zone : shape.zone
-  const pad = shape.allDay ? shape.span + 1 : Math.ceil((shape.duration || 0) / DAY_MS) + 1
-  const fromDay = dayNumber(time.dateIn(from, daysZone)) - pad
-  const toDay = Math.min(dayNumber(time.dateIn(to, daysZone)) + 1, c.lastDay)
+  const fromDay = firstDayFor(shape, from, zone)
+  const toDay = Math.min(dayNumber(time.dateIn(to, shape.allDay ? zone : shape.zone)) + 1, c.lastDay)
   const out = []
   const seen = new Set()
   let capped = false
@@ -337,25 +358,25 @@ function expand (event, { from, to, zone, limit = Infinity }) {
     out.push(occ)
     return true
   }
-  for (const d of ruleDays(c, fromDay, toDay)) {
+  for (const d of ruleDays(c, fromDay, toDay, budget)) {
     const key = dateOf(d)
     seen.add(key)
     if (!skipped.has(key) && !take(occurrenceOf(event, shape, key))) break
   }
   for (const key of Object.keys(overrides)) {
     if (capped) break
-    if (seen.has(key) || skipped.has(key) || !isRuleDay(c, key)) continue
+    if (seen.has(key) || skipped.has(key) || !isRuleDay(c, key, budget)) continue
     take(occurrenceOf(event, shape, key))
   }
-  return { occurrences: out.sort((a, b) => startsAt(a, zone) - startsAt(b, zone)), capped }
+  return { occurrences: out.sort((a, b) => startsAt(a, zone) - startsAt(b, zone)), capped: capped || Boolean(budget?.out) }
 }
 
 // Whether the rule makes an occurrence on `key` (a date), within its end
-function isRuleDay (c, key) {
+function isRuleDay (c, key, budget = null) {
   if (!time.parseDate(key)) return false
   const d = dayNumber(key)
   if (d > c.lastDay) return false
-  for (const x of ruleDays(c, d, d)) return x === d
+  for (const x of ruleDays(c, d, d, budget)) return x === d
   return false
 }
 
@@ -366,29 +387,61 @@ function occurrenceOn (event, key) {
   return occurrenceOf(event, shape, key)
 }
 
-/** The first occurrence not over at `now`, or null when the series has ended */
-const nextOccurrence = (event, { now, zone }) =>
-  expand(event, { from: now, to: Date.parse('2201-01-01T00:00:00Z'), zone, limit: 1 }).occurrences[0] || null
+/**
+ * The occurrence not over at `now` that starts soonest (a changed one included wherever it moved): { occurrence,
+ * known }, occurrence null when the series has ended, known false when `budget` ran out before it was found.
+ */
+function nextOccurrence (event, { now, zone, budget = null }) {
+  if (budget?.out) return { occurrence: null, known: false }
+  const shape = shapeOf(event)
+  const c = compiled(event.repeat, shape.startDate, budget)
+  if (!c) return { occurrence: null, known: false }
+  const skipped = new Set(event.exdates || [])
+  const overrides = event.overrides || {}
+  let best = null
+  const consider = (occ) => {
+    if (endsAt(occ, zone) > now && (!best || startsAt(occ, zone) < startsAt(best, zone))) best = occ
+  }
+  for (const key of Object.keys(overrides)) {
+    if (!skipped.has(key) && isRuleDay(c, key, budget)) consider(occurrenceOf(event, shape, key))
+  }
+  // Unchanged occurrences start in date order: the first not over is the soonest of them
+  for (const d of ruleDays(c, firstDayFor(shape, now, zone), c.lastDay, budget)) {
+    const key = dateOf(d)
+    if (skipped.has(key) || overrides[key]) continue
+    const occ = occurrenceOf(event, shape, key)
+    if (endsAt(occ, zone) > now) { consider(occ); break }
+  }
+  return budget?.out ? { occurrence: null, known: false } : { occurrence: best, known: true }
+}
 
 /**
- * The occurrences of every event (a one-off event is its own occurrence) overlapping [from, to), soonest first, at
- * most `limit` in all: { occurrences, capped }
+ * The occurrences of every event (a one-off event is its own occurrence) overlapping [from, to), soonest first: the
+ * soonest `limit` of them, whatever order the events are stored in. { occurrences, capped }; `budget` is the
+ * request's.
  */
-function occurrencesIn (events, { from, to, zone, limit }) {
-  const out = []
+function occurrencesIn (events, { from, to, zone, limit, budget = null }) {
+  let out = []
   let capped = false
+  const bySoonest = (a, b) => startsAt(a, zone) - startsAt(b, zone)
+  // Keep at most twice the limit while collecting: the soonest `limit` survive each trim
+  const trim = () => {
+    if (out.length <= limit) return
+    out = out.sort(bySoonest).slice(0, limit)
+    capped = true
+  }
   for (const e of events) {
     if (!e.repeat) {
-      if (!overlaps(e, { from, to, zone })) continue
-      if (out.length >= limit) { capped = true; break }
-      out.push(e)
-      continue
+      if (overlaps(e, { from, to, zone })) out.push(e)
+    } else {
+      const r = expand(e, { from, to, zone, limit, budget })
+      out.push(...r.occurrences)
+      capped = capped || r.capped
     }
-    const r = expand(e, { from, to, zone, limit: Math.max(0, limit - out.length) })
-    out.push(...r.occurrences)
-    capped = capped || r.capped
+    if (out.length >= 2 * limit) trim()
   }
-  return { occurrences: out.sort((a, b) => startsAt(a, zone) - startsAt(b, zone)), capped }
+  trim()
+  return { occurrences: out.sort(bySoonest), capped }
 }
 
 // Labels
@@ -453,6 +506,7 @@ function ruleText (rule, untilStamp) {
 }
 
 module.exports = {
+  budgetOf,
   MAX_EXDATES,
   MAX_OVERRIDES,
   buildRule,

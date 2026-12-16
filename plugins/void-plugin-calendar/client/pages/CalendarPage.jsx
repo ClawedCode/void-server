@@ -519,7 +519,12 @@ const EventRow = ({ event, zone, zones, onChanged, series = false }) => {
             <>
               <p className="text-sm text-text-secondary">{event.repeatLabel}</p>
               <p className="text-xs text-text-tertiary">
-                {event.next ? `Next: ${event.next.when}` : 'Ended'} · from {event.when}
+                {event.next
+                  ? `Next: ${event.next.when}`
+                  : event.nextKnown === false
+                    ? 'Next occurrence not worked out: too many repeating events to go through at once'
+                    : 'Ended'}{' '}
+                · from {event.when}
               </p>
             </>
           ) : (
@@ -842,7 +847,8 @@ export default function CalendarPage() {
         )}
         {data.capped && (
           <p className="text-sm text-warning" role="status">
-            Only the first occurrences fit: some repeating events are left out of this list.
+            Too many occurrences to go through at once: the soonest are shown, some repeating events
+            are left out of this list.
           </p>
         )}
         {upcoming.length === 0 ? (

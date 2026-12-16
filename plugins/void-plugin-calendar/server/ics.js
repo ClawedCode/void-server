@@ -27,6 +27,7 @@ const MAX_LINES = 100_000
 const MAX_DEPTH = 8
 const MAX_EVENTS = 1000
 const PRODID = '-//void-server//calendar plugin//EN'
+const ZONE_YEARS_BACK = 2
 
 const DATE_VALUE = /^(\d{4})(\d{2})(\d{2})$/
 const DATE_TIME_VALUE = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z?)$/
@@ -327,16 +328,17 @@ function overrideLines (e, key, o, stamp) {
   ]
 }
 
-/** A calendar file with every event (`now` sets how many years the time zone definitions cover) */
+/** A calendar file with every event (`now` sets which years the time zone definitions cover) */
 function toIcs (events, { now = Date.now() } = {}) {
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', `PRODID:${PRODID}`, 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH']
-  // One VTIMEZONE for each zone a repeating timed event is written in, from its earliest start
+  // One VTIMEZONE for each zone a repeating timed event is written in: from its earliest start, but no further back
+  // than ZONE_YEARS_BACK (older occurrences are read with the earliest definition), to next year
+  const thisYear = new Date(now).getUTCFullYear()
   const zones = new Map()
   for (const e of events.filter(x => x.repeat && !x.allDay)) {
-    const year = time.partsAt(Date.parse(e.start), e.timeZone).year
+    const year = Math.max(time.partsAt(Date.parse(e.start), e.timeZone).year, thisYear - ZONE_YEARS_BACK)
     zones.set(e.timeZone, Math.min(zones.get(e.timeZone) ?? year, year))
   }
-  const thisYear = new Date(now).getUTCFullYear()
   for (const [zone, firstYear] of zones) lines.push(...vtimezone(zone, { firstYear, lastYear: Math.max(thisYear, firstYear) + 1 }))
   for (const e of events) {
     const stamp = `DTSTAMP:${utcStamp(Date.parse(e.updatedAt || e.createdAt))}`
