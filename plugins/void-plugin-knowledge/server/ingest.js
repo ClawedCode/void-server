@@ -7,7 +7,7 @@
 // source changed), and lists old passages with no successor as retired: still in the graph, no longer offered.
 // Memories are removed only when the owner deletes a source, or to undo a write the ledger could not record.
 const crypto = require('crypto')
-const { parseSourceInput, fetchSource } = require('./sources')
+const { parseSourceInput, fetchSource, fetchWikipediaLatest } = require('./sources')
 const { chunkDocument, diffChunks } = require('./chunk')
 
 const CATEGORY = 'discovery'
@@ -125,18 +125,30 @@ function createIngest ({ store, memoryScope, web, lib, log = () => {}, now = () 
     })
   }
 
-  /** Fetch a source again. Resolves { source, changed }; a changed source gains a revision. */
-  const refresh = (id) => withLock(LOCK, async () => {
+  /**
+   * Fetch a source again. Resolves { source, changed }; a changed source gains a revision. `shouldRun(source)` is
+   * asked once the lock is held (a scheduled run: the source may have been switched off, archived or refreshed while
+   * it waited); when it says no, nothing is fetched and this resolves { skipped: true }.
+   */
+  const refresh = (id, { shouldRun } = {}) => withLock(LOCK, async () => {
     const source = await store.get(id)
     if (!source) throw new HttpError(404, 'No such source')
+    if (shouldRun && !shouldRun(source)) return { skipped: true }
     await requireGraph()
-    const fetched = await fetchSource(source, { web, HttpError })
     const latest = source.revisions.at(-1)
-    const checkedAt = now()
     // A passage whose memory the owner deleted is written again, even when the source itself did not change
     const oldMemories = await memoriesOf(latest.chunks.map(c => c.memoryId))
     const missing = oldMemories.filter(m => !m).length
-    const sameRevision = source.kind === 'wikipedia' && fetched.revisionId === latest.revisionId
+    // A Wikipedia article is asked for its current revision id first: when that is one already seen and no passage
+    // is missing, the check is recorded without downloading the article
+    const known = (revisionId) => revisionId === latest.revisionId || revisionId === source.lastCheckedRevisionId
+    if (source.kind === 'wikipedia' && !missing) {
+      const revisionId = await fetchWikipediaLatest(source, { web, HttpError })
+      if (known(revisionId)) return { source: await store.recordCheck(id, { checkedAt: now(), patch: { lastCheckedRevisionId: revisionId } }), changed: false }
+    }
+    const fetched = await fetchSource(source, { web, HttpError })
+    const checkedAt = now()
+    const sameRevision = source.kind === 'wikipedia' && known(fetched.revisionId)
     const result = sameRevision && !missing ? null : chunked(source, fetched)
     if (!missing && (!result || contentHashOf(result.chunks) === latest.contentHash)) {
       // A new Wikipedia revision whose readable text is the same (a reference or template edit) writes nothing
@@ -176,7 +188,7 @@ function createIngest ({ store, memoryScope, web, lib, log = () => {}, now = () 
       ...(missing && { missing }),
       ...(linkErrors && { linkErrors })
     })
-    const patch = source.kind === 'wikipedia' ? { title: result.title, key: fetched.key, url: fetched.url } : { title: result.title }
+    const patch = source.kind === 'wikipedia' ? { title: result.title, key: fetched.key, url: fetched.url, lastCheckedRevisionId: fetched.revisionId } : { title: result.title }
     const saved = await store.recordCheck(id, { revision, checkedAt, patch })
       .catch(async (err) => {
         await discard(created.map(c => c.id))

@@ -10,7 +10,14 @@ import {
   Search,
   Trash2,
 } from 'lucide-react';
-import { EmptyState, LoadError, PageHeader, Spinner, confirm } from '@void/components/ui';
+import {
+  CustomSelect,
+  EmptyState,
+  LoadError,
+  PageHeader,
+  Spinner,
+  confirm,
+} from '@void/components/ui';
 import { usePluginApi } from '@void/contexts/PluginContext';
 import { useVisibleRefetch } from '@void/hooks/useVisibleRefetch';
 import {
@@ -20,6 +27,9 @@ import {
   kindLabel,
   passagesLabel,
   reasonLabel,
+  refreshError,
+  refreshLabel,
+  refreshOptions,
   revisionLabel,
 } from '../lib/knowledge.js';
 
@@ -104,7 +114,8 @@ const AddSource = ({ disabled, onAdded }) => {
       </div>
       <p className="text-xs text-text-secondary">
         Fetched once, now, as untrusted text: cleaned, cut into passages and stored as memories with
-        the source, revision and retrieval date. Nothing is fetched again until you refresh it.
+        the source, revision and retrieval date. Nothing is fetched again until you refresh it, or
+        set it to be checked daily, weekly or monthly on its card.
       </p>
     </form>
   );
@@ -145,7 +156,51 @@ const RevisionList = ({ source }) => {
   );
 };
 
-const SourceCard = ({ source, graph, onChanged }) => {
+// Check a source on a schedule (off by default): the interval, when the next check is, and the last scheduled failure
+const RefreshSchedule = ({ source, status, onChanged }) => {
+  const { request } = usePluginApi();
+  const [busy, setBusy] = useState(false);
+  const label = refreshLabel(source, status.refreshJob);
+  const error = refreshError(source);
+
+  const change = async value => {
+    setBusy(true);
+    const data = await request(`/sources/${source.id}`, {
+      method: 'PATCH',
+      body: { refreshEvery: value === 'off' ? null : value },
+      failure: 'Could not change the schedule',
+    });
+    setBusy(false);
+    if (data) onChanged();
+  };
+
+  return (
+    <div
+      className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3"
+      data-testid="knowledge-schedule"
+    >
+      <div className="sm:w-56">
+        <CustomSelect
+          label={`Check ${source.title} for changes`}
+          options={refreshOptions(status.refreshIntervals)}
+          value={source.refresh?.every || 'off'}
+          onChange={change}
+          disabled={busy}
+          testId="knowledge-schedule-select"
+        />
+      </div>
+      <div className="min-w-0 text-sm">
+        <p className="text-text-secondary">
+          {busy ? 'Saving…' : label || 'Not checked on a schedule'}
+        </p>
+        {error && <p className="text-error break-words">{error}</p>}
+      </div>
+    </div>
+  );
+};
+
+const SourceCard = ({ source, status, onChanged }) => {
+  const { graph } = status;
   const { request } = usePluginApi();
   const [busy, setBusy] = useState(null);
   const [open, setOpen] = useState(false);
@@ -301,6 +356,7 @@ const SourceCard = ({ source, graph, onChanged }) => {
           )}
         </p>
       )}
+      <RefreshSchedule source={source} status={status} onChanged={onChanged} />
       {open && <RevisionList source={source} />}
     </li>
   );
@@ -466,12 +522,7 @@ export default function KnowledgePage() {
         ) : (
           <ul className="space-y-3">
             {sources.map(source => (
-              <SourceCard
-                key={source.id}
-                source={source}
-                graph={status.graph}
-                onChanged={refetch}
-              />
+              <SourceCard key={source.id} source={source} status={status} onChanged={refetch} />
             ))}
           </ul>
         )}
