@@ -36,3 +36,18 @@ test('says why chat would not be offered a passage', async () => {
   assert.equal(reasonLabel('over-budget'), 'matches, but does not fit what chat is sent')
   assert.equal(reasonLabel('something-new'), 'something-new')
 })
+
+test('says how a source is checked on a schedule, and why it will not be', async () => {
+  const { refreshLabel, refreshError, refreshOptions } = await load()
+  assert.deepEqual(refreshOptions(['daily', 'weekly', 'monthly']).map(o => o.value), ['off', 'daily', 'weekly', 'monthly'])
+  assert.equal(refreshOptions(['weekly'])[1].label, 'Weekly')
+  assert.equal(refreshLabel(wiki, { enabled: true }), null)
+  const weekly = { ...wiki, refresh: { every: 'weekly', nextAt: '2026-12-23T04:00:00.000Z' } }
+  assert.equal(refreshLabel(weekly, { enabled: true }), 'Checks weekly, next on 2026-12-23')
+  assert.equal(refreshLabel({ ...weekly, archived: true }, { enabled: true }), 'Checks weekly; paused while archived')
+  assert.equal(refreshLabel(weekly, { enabled: false }), 'Checks weekly; paused under Settings › Jobs')
+  assert.equal(refreshError(weekly), null)
+  const failing = { ...wiki, refresh: { every: 'daily', nextAt: '2026-12-20T00:00:00.000Z', failures: 2, lastError: { message: 'Wikipedia answered HTTP 500', status: 502, at: '2026-12-16T01:00:00.000Z' } } }
+  assert.equal(refreshLabel(failing, { enabled: true }), 'Checks daily, next try on 2026-12-20')
+  assert.equal(refreshError(failing), 'Last scheduled check failed (2 in a row) on 2026-12-16: Wikipedia answered HTTP 500')
+})

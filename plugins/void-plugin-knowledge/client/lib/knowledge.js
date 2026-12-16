@@ -52,3 +52,33 @@ const REASONS = {
   'short-message': 'message too short: chat is sent nothing',
 };
 export const reasonLabel = reason => REASONS[reason] || reason || '';
+
+// Scheduled refresh: the choices on a source card ('off' stands for no schedule)
+const EVERY_LABELS = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly' };
+export const refreshOptions = (intervals = []) => [
+  { value: 'off', label: 'Only when I refresh' },
+  ...intervals.map(every => ({
+    value: every,
+    label: EVERY_LABELS[every] || every,
+  })),
+];
+
+// "Checks weekly, next on <day>", or why it will not run; null when the source is not scheduled. job is the
+// scheduler job's state from /status (refreshJob), which the owner can pause under Settings › Jobs.
+export const refreshLabel = (source, job) => {
+  const refresh = source?.refresh;
+  if (!refresh) return null;
+  const every = `Checks ${refresh.every}`;
+  if (source.archived) return `${every}; paused while archived`;
+  if (job && !job.enabled) return `${every}; paused under Settings › Jobs`;
+  if (refresh.failures) return `${every}, next try on ${dayOf(refresh.nextAt)}`;
+  return `${every}, next on ${dayOf(refresh.nextAt)}`;
+};
+
+// "Last scheduled check failed (2 in a row) on <day>: <message>"; null when the last one did not fail
+export const refreshError = source => {
+  const refresh = source?.refresh;
+  if (!refresh?.failures || !refresh.lastError) return null;
+  const times = refresh.failures > 1 ? ` (${refresh.failures} in a row)` : '';
+  return `Last scheduled check failed${times} on ${dayOf(refresh.lastError.at)}: ${refresh.lastError.message}`;
+};

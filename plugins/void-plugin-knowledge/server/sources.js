@@ -19,6 +19,13 @@ const PAGE_TYPES = /^(?:text\/html|application\/xhtml\+xml|text\/plain|text\/mar
 
 const fail = (HttpError, status, message) => { throw new HttpError(status, message) }
 
+// A site that answered with an error status. 429 is the site asking us to slow down: a rate-limited error (as the web
+// capability's own), so a scheduled run stops instead of blaming the source; anything else is a 502.
+const answered = (HttpError, res, who) => {
+  if (res.status === 429) throw Object.assign(new HttpError(429, `${who} is rate-limiting requests (HTTP 429): try again later`), { code: 'rate-limited' })
+  fail(HttpError, 502, `${who} answered HTTP ${res.status}`)
+}
+
 // A percent-encoded path segment as text; as written when it is not valid percent-encoding
 const safeDecode = (text) => {
   try {
@@ -94,7 +101,7 @@ async function fetchWikipedia (source, { web, HttpError }) {
   // Redirects stay on Wikipedia
   const res = await web.fetch(api, { ...FETCH, accept: 'application/json', redirectHosts: ['*.wikipedia.org'] })
   if (res.status === 404) fail(HttpError, 404, `Wikipedia (${source.lang}) has no article named "${source.title}"`)
-  if (!res.ok) fail(HttpError, 502, `Wikipedia answered HTTP ${res.status}`)
+  if (!res.ok) answered(HttpError, res, 'Wikipedia')
   const page = parseJson(res.text)
   const revisionId = Number(page?.latest?.id)
   if (!page || typeof page.html !== 'string' || typeof page.title !== 'string' || !Number.isSafeInteger(revisionId) || revisionId <= 0) {
@@ -120,6 +127,20 @@ async function fetchWikipedia (source, { web, HttpError }) {
   }
 }
 
+/**
+ * The id of a Wikipedia article's current revision, without its text: the REST API's /bare answer (a few hundred
+ * bytes), so a refresh of an article that has not changed never downloads it.
+ */
+async function fetchWikipediaLatest (source, { web, HttpError }) {
+  const api = `https://${source.lang}.wikipedia.org/w/rest.php/v1/page/${encodeURIComponent(source.key)}/bare`
+  const res = await web.fetch(api, { ...FETCH, maxBytes: 64 * 1024, accept: 'application/json', redirectHosts: ['*.wikipedia.org'] })
+  if (res.status === 404) fail(HttpError, 404, `Wikipedia (${source.lang}) has no article named "${source.title}"`)
+  if (!res.ok) answered(HttpError, res, 'Wikipedia')
+  const revisionId = Number(parseJson(res.text)?.latest?.id)
+  if (!Number.isSafeInteger(revisionId) || revisionId <= 0) fail(HttpError, 502, 'Wikipedia answered with something that is not an article')
+  return revisionId
+}
+
 /** Fetch a page (HTML, plain text or Markdown). */
 async function fetchPage (source, { web, HttpError }) {
   // Redirects stay on the host the owner named (or its www. twin): a page that moves to another site is added by
@@ -134,7 +155,7 @@ async function fetchPage (source, { web, HttpError }) {
     if (err.code === 'redirect-refused') fail(HttpError, 422, `${err.message}: add that address instead if you trust it`)
     throw err
   })
-  if (!res.ok) fail(HttpError, 502, `The page answered HTTP ${res.status}`)
+  if (!res.ok) answered(HttpError, res, 'The page')
   const type = res.contentType.split(';')[0].trim().toLowerCase()
   if (!PAGE_TYPES.test(type)) fail(HttpError, 415, `Not a page this plugin reads (${type.slice(0, 60) || 'no content type'}): use HTML, plain text or Markdown`)
   const finalUrl = new URL(res.url)
@@ -164,4 +185,4 @@ async function fetchPage (source, { web, HttpError }) {
 
 const fetchSource = (source, deps) => (source.kind === 'wikipedia' ? fetchWikipedia(source, deps) : fetchPage(source, deps))
 
-module.exports = { parseSourceInput, fetchSource, fetchWikipedia, fetchPage, textToBlocks, wikiUrl }
+module.exports = { parseSourceInput, fetchSource, fetchWikipedia, fetchWikipediaLatest, fetchPage, textToBlocks, wikiUrl }
