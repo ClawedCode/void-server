@@ -91,6 +91,23 @@ function createSourceStore ({ file, lib }) {
     return updated
   }
 
+  /**
+   * A source's scheduled refresh (scheduled.js): `fn(current, source)` returns the new setting, or null for off.
+   * Resolves the updated source, or null when it is gone.
+   */
+  const updateRefresh = async (id, fn) => {
+    let updated = null
+    await update((data) => {
+      const source = data.sources.find(s => s.id === id)
+      if (!source) return
+      const next = fn(source.refresh || null, source)
+      if (next) source.refresh = next
+      else delete source.refresh
+      updated = source
+    })
+    return updated
+  }
+
   /** Forgets a source and its revisions. Resolves the removed source, or null. */
   const remove = async (id) => {
     let removed = null
@@ -119,7 +136,7 @@ function createSourceStore ({ file, lib }) {
     return out
   }
 
-  return { load, list, get, find, isFull, fullError, add, recordCheck, setArchived, remove, offered }
+  return { load, list, get, find, isFull, fullError, add, recordCheck, setArchived, updateRefresh, remove, offered }
 }
 
 module.exports = { createSourceStore, MAX_SOURCES }

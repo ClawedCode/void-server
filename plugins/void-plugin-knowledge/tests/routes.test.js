@@ -10,6 +10,7 @@ const express = require('express')
 const { buildPluginContext } = require('../../../server/plugin-loader')
 const { errorHandler } = require('../../../server/middleware/error-handler')
 const { createChatContextRegistry } = require('../../../server/services/plugin-api/plugin-chat-context')
+const { createScheduler } = require('../../../server/services/scheduler')
 const { tmpDir } = require('../../../tests/unit/helpers/tmp-dir')
 const plugin = require('..')
 
@@ -36,6 +37,9 @@ const safeFetch = async (url, options) => {
   const json = (value) => ({ ok: true, status: 200, url, contentType: 'application/json', etag: null, lastModified: null, body: Buffer.from(JSON.stringify(value)) })
   if (url === 'https://en.wikipedia.org/w/rest.php/v1/page/Graph_database/with_html' || url === 'https://en.wikipedia.org/w/rest.php/v1/page/Graph_DB/with_html') {
     return json({ id: 1, key: 'Graph_database', title: 'Graph database', latest: { id: wiki.revision, timestamp: '2026-11-02T10:00:00Z' }, license: { title: 'CC BY-SA 4.0', url: 'https://creativecommons.org/licenses/by-sa/4.0/' }, html: wikiHtml() })
+  }
+  if (url === 'https://en.wikipedia.org/w/rest.php/v1/page/Graph_database/bare') {
+    return json({ id: 1, key: 'Graph_database', title: 'Graph database', latest: { id: wiki.revision, timestamp: '2026-11-02T10:00:00Z' } })
   }
   if (url === 'https://en.wikipedia.org/w/rest.php/v1/page/Missing/with_html') return { ...json({}), ok: false, status: 404 }
   if (url === 'https://docs.example.org/guide') {
@@ -85,6 +89,7 @@ let server = null
 let call = null
 let dataRoot = null
 let chatContext = null
+let scheduler = null
 const audits = []
 
 test.before(async () => {
@@ -92,12 +97,14 @@ test.before(async () => {
   dataRoot = tmpDir('knowledge-routes-')
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'manifest.json'), 'utf8'))
   chatContext = createChatContextRegistry()
+  // Not started: the job is registered and listed, never run on a timer here (scheduled.test.js runs it)
+  scheduler = createScheduler({ dir: path.join(dataRoot, 'scheduler'), log: () => {} })
   const ctx = buildPluginContext({
     manifest,
     pluginName: 'void-plugin-knowledge',
     mountPath: '/knowledge',
     inTree: true,
-    core: { dataRoot, express, appVersion: '0.19.0', safeFetch, memoryStore, chatContext, audit: { record: (req, action, target, detail) => audits.push({ action, target, detail }) } }
+    core: { dataRoot, express, appVersion: '0.19.0', safeFetch, memoryStore, chatContext, scheduler, audit: { record: (req, action, target, detail) => audits.push({ action, target, detail }) } }
   })
   ctx.log = { info: () => {}, warn: () => {}, error: () => {} }
   const app = express()
@@ -120,17 +127,21 @@ test.after(async () => {
   if (savedAdmin === undefined) delete process.env.ADMIN_TOKEN
   else process.env.ADMIN_TOKEN = savedAdmin
   await new Promise(resolve => server.close(resolve))
+  await scheduler.stop()
 })
 
 const provider = () => chatContext.providers().find(p => p.plugin === 'void-plugin-knowledge')
 const ledger = () => JSON.parse(fs.readFileSync(path.join(dataRoot, 'void-plugin-knowledge', 'sources.json'), 'utf8'))
 let wikiId = null
 
-test('the manifest asks for web, memoryScope and chatContext and mounts at /knowledge', () => {
+test('the manifest asks for web, memoryScope, chatContext and schedule and mounts at /knowledge', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'manifest.json'), 'utf8'))
-  assert.deepEqual(manifest.capabilities, ['web', 'memoryScope', 'chatContext'])
+  assert.deepEqual(manifest.capabilities, ['web', 'memoryScope', 'chatContext', 'schedule'])
   assert.equal(manifest.defaultMountPath, '/knowledge')
   assert.equal(provider().id, 'passages')
+  const job = scheduler.get('void-plugin-knowledge:refresh')
+  assert.equal(job.owner, 'void-plugin-knowledge')
+  assert.equal(job.trigger, 'every 1h')
 })
 
 test('every route needs the owner, and nothing is fetched before a source is added', async () => {
@@ -142,6 +153,8 @@ test('every route needs the owner, and nothing is fetched before a source is add
   assert.equal(status.body.scope, 'plugin:knowledge')
   assert.equal(status.body.sources, 0)
   assert.match(status.body.userAgent, /^void-server\/0\.19\.0 \(knowledge plugin; \+https:\/\/github\.com\/ClawedCode\/void-server\)$/)
+  assert.deepEqual(status.body.refreshIntervals, ['daily', 'weekly', 'monthly'])
+  assert.equal(status.body.refreshJob.enabled, true)
   assert.deepEqual((await call('GET', '/sources')).body.sources, [])
   assert.equal(await provider().provide({ message: 'tell me about graphs please', chat: { id: 'c' } }), null)
   assert.equal(fetches.length, 0)
@@ -156,6 +169,7 @@ test('adding a Wikipedia article stores its passages as untrusted memories with 
   assert.equal(source.title, 'Graph database', 'the title the API answered with')
   assert.equal(source.url, 'https://en.wikipedia.org/wiki/Graph_database')
   assert.equal(source.revisionCount, 1)
+  assert.equal(source.refresh, undefined, 'scheduled refresh is off until the owner sets it')
   assert.equal(source.latest.revisionId, 1001)
   assert.equal(source.latest.passages, 3)
   assert.equal(source.latest.chunks, undefined, 'summaries leave the passage list out')
@@ -215,13 +229,37 @@ test('chat is offered matching passages with their source and revision, and noth
   graph.cosine = null
 })
 
-test('refreshing an unchanged article records the check and writes nothing', async () => {
+test('refreshing an unchanged article asks only for its revision id, records the check and writes nothing', async () => {
   const before = graph.memories.size
+  const fetched = fetches.length
   const res = await call('POST', `/sources/${wikiId}/refresh`)
   assert.equal(res.status, 200)
   assert.equal(res.body.changed, false)
   assert.equal(res.body.source.revisionCount, 1)
   assert.equal(graph.memories.size, before)
+  assert.deepEqual(fetches.slice(fetched).map(f => f.url), ['https://en.wikipedia.org/w/rest.php/v1/page/Graph_database/bare'], 'the article text is not downloaded')
+  assert.deepEqual(audits.at(-1), { action: 'plugin.knowledge.source.refresh', target: wikiId, detail: { kind: 'wikipedia', changed: false, revision: 1 } })
+})
+
+test('a source is checked on a schedule only once the owner sets an interval, and a refresh reschedules it', async () => {
+  const day = 86_400_000
+  assert.equal((await call('PATCH', `/sources/${wikiId}`, { refreshEvery: 'hourly' })).status, 400, 'nothing shorter than a day')
+  assert.equal((await call('PATCH', `/sources/${wikiId}`, {})).status, 400)
+  const set = await call('PATCH', `/sources/${wikiId}`, { refreshEvery: 'weekly' })
+  assert.equal(set.status, 200, JSON.stringify(set.body))
+  assert.equal(set.body.source.refresh.every, 'weekly')
+  const lastChecked = Date.parse(set.body.source.lastCheckedAt)
+  const next = Date.parse(set.body.source.refresh.nextAt)
+  assert.ok(next >= lastChecked + 7 * day && next <= lastChecked + 7.7 * day, 'a week after the last check, plus up to a tenth of it')
+  assert.deepEqual(audits.at(-1), { action: 'plugin.knowledge.source.schedule', target: wikiId, detail: { every: 'weekly' } })
+
+  const refreshed = await call('POST', `/sources/${wikiId}/refresh`)
+  assert.equal(refreshed.body.source.refresh.every, 'weekly')
+  assert.ok(Date.parse(refreshed.body.source.refresh.nextAt) >= Date.parse(refreshed.body.source.lastCheckedAt) + 7 * day)
+
+  const off = await call('PATCH', `/sources/${wikiId}`, { refreshEvery: null })
+  assert.equal(off.body.source.refresh, undefined)
+  assert.equal(ledger().sources.find(s => s.id === wikiId).refresh, undefined)
 })
 
 test('refreshing a changed article adds a revision: same passages kept, changed ones superseded, gone ones retired', async () => {

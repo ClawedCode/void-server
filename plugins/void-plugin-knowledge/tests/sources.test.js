@@ -3,7 +3,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { HttpError } = require('../../../server/lib/http-error')
-const { parseSourceInput, fetchWikipedia, fetchPage, textToBlocks } = require('../server/sources')
+const { parseSourceInput, fetchWikipedia, fetchWikipediaLatest, fetchPage, textToBlocks } = require('../server/sources')
 
 const deps = { HttpError }
 const parse = (input, options) => parseSourceInput(input, options, deps)
@@ -67,9 +67,22 @@ test('fetchWikipedia asks the REST API for the article with HTML and keeps its r
 test('fetchWikipedia answers 404 for a missing article and 502 for anything that is not one', async () => {
   await assert.rejects(fetchWikipedia(parse('Nope'), { web: stubWeb({ ok: false, status: 404, text: '{}' }), HttpError }), (err) => err.status === 404)
   await assert.rejects(fetchWikipedia(parse('Nope'), { web: stubWeb({ ok: false, status: 503, text: '' }), HttpError }), (err) => err.status === 502)
+  await assert.rejects(fetchWikipedia(parse('Nope'), { web: stubWeb({ ok: false, status: 429, text: '' }), HttpError }), (err) => err.status === 429 && err.code === 'rate-limited')
+  await assert.rejects(fetchWikipediaLatest(parse('Nope'), { web: stubWeb({ ok: false, status: 429, text: '' }), HttpError }), (err) => err.status === 429 && err.code === 'rate-limited')
+  await assert.rejects(fetchPage(parse('https://docs.example.org/x'), { web: stubWeb({ ok: false, status: 429, contentType: 'text/html', text: '' }), HttpError }), (err) => err.status === 429 && /The page is rate-limiting/.test(err.message))
   for (const text of ['not json', article({ html: 7 }), article({ latest: { id: 'x' } }), article({ latest: { id: -1 } })]) {
     await assert.rejects(fetchWikipedia(parse('Nope'), { web: stubWeb({ text }), HttpError }), (err) => err.status === 502)
   }
+})
+
+test('fetchWikipediaLatest asks only for the current revision id (no article text), within Wikipedia', async () => {
+  const web = stubWeb({ text: JSON.stringify({ id: 1, key: 'Graph_database', title: 'Graph database', latest: { id: 1250000002, timestamp: '2026-12-01T00:00:00Z' } }) })
+  assert.equal(await fetchWikipediaLatest(parse('graph database'), { web, HttpError }), 1250000002)
+  assert.equal(web.calls[0].url, 'https://en.wikipedia.org/w/rest.php/v1/page/Graph_database/bare')
+  assert.deepEqual(web.calls[0].options.redirectHosts, ['*.wikipedia.org'])
+  assert.ok(web.calls[0].options.maxBytes <= 64 * 1024)
+  await assert.rejects(fetchWikipediaLatest(parse('Nope'), { web: stubWeb({ ok: false, status: 404, text: '{}' }), HttpError }), (err) => err.status === 404)
+  await assert.rejects(fetchWikipediaLatest(parse('Nope'), { web: stubWeb({ text: '{"latest":{"id":"x"}}' }), HttpError }), (err) => err.status === 502)
 })
 
 test('fetchPage reads HTML, Markdown and plain text, titles it, and refuses other types', async () => {

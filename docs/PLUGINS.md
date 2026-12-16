@@ -495,6 +495,8 @@ A plugin can only reach jobs in its own namespace. Its jobs are removed when its
 
 Pass a trigger string, or `{ trigger, days, quietHours }`: `days` is a list of weekdays (`0` = Sunday) the job may run on, and a run that falls inside `quietHours: { start: 'HH:MM', end: 'HH:MM' }` waits until they end. A run missed while the server was down happens once, shortly after the next boot (runs are staggered). Each run holds a lock file in `data/scheduler/locks/`, so a restart mid-run never starts a second copy; a lock whose process is gone, or that is older than `maxRuntimeMs`, is taken over, and the next boot records the interrupted run. A failing run records its error and keeps its schedule.
 
+The [knowledge plugin](../plugins/void-plugin-knowledge/README.md#scheduled-refresh) is an example of per-item schedules on one job: a single hourly job that works through whatever the owner asked to be checked and is due, keeping each item's interval, next time and failures in the plugin's own data.
+
 ### Time-slotted queues (`queue` capability)
 
 A queue lines work up one slot at a time: each item gets a time to run, either its own or the next free slot, and the owner sees the line under **Settings → Jobs → Queues**, where they can drag untimed items into another order, retry failed items and remove items. The queue is only the line and its bookkeeping: your plugin runs the work, typically from a scheduled job (`schedule` capability) that asks for due items.
@@ -990,7 +992,7 @@ Your own listings, reviews and retractions are pinned on your IPFS node under th
 | [void-plugin-devtools](../plugins/void-plugin-devtools/README.md) | Owner-only processes (with kill), git for the checkout and an agent console for CLI harness presets; grants full process, git and agent control to the owner session |
 | [void-plugin-discord](../plugins/void-plugin-discord/README.md) | Presence bot for the owner's own Discord server |
 | [void-plugin-finetune](../plugins/void-plugin-finetune/README.md) | Fine-tuning datasets from the owner's chats and memories, and training jobs |
-| [void-plugin-knowledge](../plugins/void-plugin-knowledge/README.md) | Wikipedia articles and web pages as reference memories with provenance and revisions, offered to chat when they match |
+| [void-plugin-knowledge](../plugins/void-plugin-knowledge/README.md) | Wikipedia articles and web pages as reference memories with provenance and revisions, refreshed on request or on an opt-in schedule, offered to chat when they match |
 | [void-plugin-livecode](../plugins/void-plugin-livecode/README.md) | Live-coding studio for streams: audience suggestions approved by the operator, an operator queue and an OBS overlay |
 | [void-plugin-mud](../plugins/void-plugin-mud/README.md) | Game-master studio for AI-narrated MUD games |
 | [void-plugin-vocals](../plugins/void-plugin-vocals/README.md) | Spoken and sung vocals from local text-to-speech, optionally vocoded, saved to the audio library |
