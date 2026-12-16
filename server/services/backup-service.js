@@ -118,11 +118,13 @@ function sanitizeConfigUpdate(input) {
 class BackupService extends EventEmitter {
   // neo4j: the graph service to use (tests pass a fake); defaults to the shared one.
   // records: what runs on the published records after a snapshot restore (tests pass a fake).
-  constructor({ scheduler, dataDir, neo4j, records } = {}) {
+  // statementPins: what pins the owner's plugin statements again after a restore (tests pass a fake).
+  constructor({ scheduler, dataDir, neo4j, records, statementPins } = {}) {
     super();
     this.scheduler = scheduler || getScheduler();
     this.neo4j = neo4j || null;
     this.records = records || null;
+    this.statementPins = statementPins || null;
 
     this.dataDir = dataDir || DATA_DIR;
     this.configDir = this.dataDir;
@@ -788,9 +790,10 @@ class BackupService extends EventEmitter {
       .catch(err => this.log(`Canon documents were not reloaded after the restore: ${err.message}`, 'warning'));
     if (result.error) this.log(`Published records were not reloaded after the restore: ${result.error}`, 'warning');
     else if (result.repin === 'skipped') this.log(`Own published records were not pinned again: ${result.reason}`, 'warning');
-    // Plugin statements (ADR 0023) are read again too; nothing else needs doing for them
-    await require('./plugin-manager/statements/statement-store').getStatementStore().reload()
-      .catch(err => this.log(`Plugin statements were not reloaded after the restore: ${err.message}`, 'warning'));
+    // Plugin statements (ADR 0023) are read again too, and the owner's own pinned again in the background (ADR 0033)
+    const statementsReloaded = await require('./plugin-manager/statements/statement-store').getStatementStore().reload()
+      .then(() => true, err => this.log(`Plugin statements were not reloaded after the restore: ${err.message}`, 'warning'));
+    if (statementsReloaded) (this.statementPins || require('./plugin-manager/statements/statement-pins').getStatementPins()).afterRestore();
     return result;
   }
 

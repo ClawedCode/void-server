@@ -16,6 +16,9 @@
  * Refresh pull both from every verified and trusted peer with a direct address; statements by the peer's bound
  * wallets are taken, and by only a couple of authors besides (statement-store.js). Nothing here installs anything: installListing needs the owner's
  * confirmation of exactly what was shown (name, SHA-256 and capabilities), and is only reached from an owner route.
+ *
+ * The owner's own statements are pinned on the IPFS node, and on Pinata when it is set up (statement-pins.js, ADR
+ * 0033). A statement is saved first; its pin never decides whether saving worked.
  */
 const { HttpError } = require('../../../lib/http-error');
 const { readJson, updateJson } = require('../../../lib/atomic-json');
@@ -25,6 +28,7 @@ const { isRelayOnly } = require('../../federation/peer-http');
 const { isRecordCid } = require('../../federation/records/record-format');
 const { buildStatement, verifyStatement, normalizeRepository, archiveFitsRepository, subjectKey, PLUGIN_NAME, VERSION, CAPABILITY, LABEL, ICON, MAX_TEXT, MAX_DESCRIPTION } = require('./statement-format');
 const { OWN } = require('./statement-store');
+const { within, isOwnEntry, SAVE_WAIT_MS } = require('./statement-pins');
 const { verifyBinding, buildBinding, MAX_WALLETS } = require('../../federation/wallet-binding');
 const { compareVersions } = require('../../../lib/compare-versions');
 
@@ -64,6 +68,9 @@ const createPluginDirectory = ({
   // This server's identity, for its wallet binding: { identity() -> { serverId, publicKey }, sign(message) }
   server = null,
   bindingFile = dataPath('federation', 'wallet-binding.json'),
+  // Pins of own statements (statement-pins.js); without it nothing is pinned. Saving waits this long for the pin
+  pins = null,
+  pinWaitMs = SAVE_WAIT_MS,
   now = () => new Date()
 }) => {
   const availability = () => {
@@ -87,7 +94,9 @@ const createPluginDirectory = ({
     const { bytes } = buildStatement({ ...fields, author, createdAt: now().toISOString() }, (message) => wallet.sign(author, message));
     const stored = await store.put(bytes, OWN);
     if (stored.error) throw new HttpError(500, stored.error);
-    return { cid: stored.cid, statement: stored.statement };
+    // Saved: the pin is waited for a moment only, and whatever it answers the statement stands
+    const pin = pins ? await within(pins.pinSaved(stored.cid), pinWaitMs, { local: 'pending', remote: null, error: null }) : null;
+    return { cid: stored.cid, statement: stored.statement, pin };
   };
 
   const subjectOf = (body) => {
@@ -331,8 +340,11 @@ const createPluginDirectory = ({
       return { ...p, reviews, summary: summarize(reviews.filter(r => r.counted)) };
     }).sort((a, b) => a.name.localeCompare(b.name) || a.repository.localeCompare(b.repository));
 
-    const own = entries.filter(e => wallet.holds(e.statement.author)).sort(newerFirst).map(e => ({
+    const pinState = pins ? await pins.state() : { ipfs: false, pinned: new Set(), remote: null, autoRemote: false };
+    // The rule pinning uses: signed on this server or by a wallet on it, so one from a since-removed wallet still shows
+    const own = entries.filter(e => isOwnEntry(e, wallet.holds)).sort(newerFirst).map(e => ({
       cid: e.cid,
+      pinned: pinState.pinned.has(e.cid),
       kind: e.statement.kind,
       name: e.statement.subject.name,
       repository: e.statement.subject.repository,
@@ -341,7 +353,14 @@ const createPluginDirectory = ({
       target: e.statement.target,
       createdAt: e.statement.createdAt
     }));
-    return { ...availability(), plugins, own, peers: state.peers || {}, lastPull: state.lastPull || null };
+    return {
+      ...availability(),
+      plugins,
+      own,
+      pins: { available: Boolean(pins), ipfs: pinState.ipfs, remote: pinState.remote, autoRemote: pinState.autoRemote },
+      peers: state.peers || {},
+      lastPull: state.lastPull || null
+    };
   };
 
   /**
@@ -525,7 +544,25 @@ const createPluginDirectory = ({
     jobId = null;
   };
 
-  return { availability, view, publishReview, publishListing, retract, installListing, ownStatements, ownBinding, pull, start, stop };
+  // --- Pins ---------------------------------------------------------------------------------------------------
+
+  const requirePins = () => {
+    if (!pins) throw new HttpError(409, 'Pinning plugin statements is not available on this server');
+    return pins;
+  };
+  /** Pin every own statement not pinned yet, now (the scheduled job does the same). */
+  const pinNow = async () => {
+    if (!features.isEnabled('ipfs')) throw new HttpError(409, 'The IPFS feature is off, so statements cannot be pinned.');
+    return requirePins().pinMissing();
+  };
+  /** Turn automatic remote pins of own statements on or off: { autoRemote }. */
+  const pinSettings = (body) => requirePins().updateSettings(body);
+  /** Ask Pinata to pin one own statement by its CID; { job, reused } as records' remote pins answer. */
+  const remotePin = (cid) => requirePins().remotePin(cid);
+  /** Ask Pinata now how an own statement's remote pin is doing. */
+  const checkRemotePin = (cid) => requirePins().checkRemotePin(cid);
+
+  return { availability, view, publishReview, publishListing, retract, installListing, ownStatements, ownBinding, pull, pinNow, pinSettings, remotePin, checkRemotePin, start, stop };
 };
 
 let shared = null;
@@ -566,7 +603,8 @@ const getPluginDirectory = () => {
     server: {
       identity: () => getFederationService().identity,
       sign: (message) => getFederationService().sign(message)
-    }
+    },
+    pins: require('./statement-pins').getStatementPins()
   });
   return shared;
 };

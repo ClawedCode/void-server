@@ -681,12 +681,14 @@ const IPFSPage = () => {
                             <Globe size={16} />
                           </a>
                         )}
-                        {/* Publish to Pinata button: a re-upload, which gives a record another CID, so
-                            records are pinned by CID from Federation › Records instead */}
+                        {/* Publish to Pinata button: a re-upload, which gives a record or a plugin
+                            statement another CID, so those are pinned by CID instead (Federation ›
+                            Records, Plugins › Discover) */}
                         {config?.pinata?.enabled &&
                           pinataStatus?.authenticated &&
                           !pin.pinata &&
-                          pin.type !== 'record' && (
+                          pin.type !== 'record' &&
+                          pin.type !== 'plugin-statement' && (
                             <button
                               onClick={() => handlePublishToPinata(pin.cid, pin.name)}
                               disabled={publishingCid === pin.cid}

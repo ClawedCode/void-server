@@ -17,7 +17,12 @@ const KNOWN = new Set([
   'server/services/federation/records/record-format.js -> server/services/memory-inbox.js -> server/services/memory-service.js',
   // Both sides lazy, inside the shared instances: the mirror applies what it stores through the importer, and the
   // importer asks the mirror whether an author is blocked
-  'server/services/federation/records/record-import.js -> server/services/federation/records/record-mirror.js'
+  'server/services/federation/records/record-import.js -> server/services/federation/records/record-mirror.js',
+  // Both sides lazy, as with the record service: getStatementPins() wires ipfs-service and the remote pins in, and
+  // ipfs-service's unpin and re-upload guards ask the statement pins; record-remote-pin needs ipfs-service only in
+  // nodeReachability and getRemotePins()
+  'server/services/ipfs-service.js -> server/services/plugin-manager/statements/statement-pins.js',
+  'server/services/federation/records/record-remote-pin.js -> server/services/ipfs-service.js -> server/services/plugin-manager/statements/statement-pins.js'
 ])
 
 const jsFiles = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

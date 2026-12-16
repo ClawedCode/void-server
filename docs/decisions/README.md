@@ -35,6 +35,7 @@ Decisions the project has already made, with the reasons and what follows from t
 | [0029](0029-reference-knowledge-in-the-plugins-own-memory-scope.md) | Reference knowledge lives in the plugin's own memory scope, fetched through an SSRF-safe web capability, append-only | Accepted |
 | [0031](0031-federation-chat-plugin.md) | Peer chat is a plugin on a sealed-message capability, without engagement mechanics | Accepted |
 | [0032](0032-local-dictation-with-whisper-cpp.md) | Local dictation: whisper.cpp on the owner's machine, set up like an audio engine | Accepted |
+| [0033](0033-own-plugin-statements-pinned-on-ipfs.md) | The owner's own plugin statements are pinned on IPFS, and on Pinata by CID | Accepted |
 | [0035](0035-knowledge-sources-refresh-on-an-opt-in-schedule.md) | Knowledge sources refresh on an opt-in, per-source schedule through one bounded job | Accepted |
 
 ## Writing a new record

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { checkRemotePin, requestRemotePin } from './remotePinsApi.js';
+import { RECORD_REMOTE_PINS, checkRemotePin, requestRemotePin } from './remotePinsApi.js';
 import {
   checkAction,
   isActive,
@@ -14,8 +14,15 @@ const BTN =
 
 // The remote pin of one held record: its state, why it failed, the node reachability note while it is active, and
 // Pin on Pinata, Try again, Check now or Check again. `status` is GET /api/federation/records/remote-pins (null hides it all);
-// `onChanged` runs after an action.
-const RemotePinControl = ({ cid, status, onChanged }) => {
+// `onChanged` runs after an action. `base` and `noun` point it at another kind of remote pin (the owner's plugin
+// statements: /api/plugins/directory/remote-pins, 'statement').
+const RemotePinControl = ({
+  cid,
+  status,
+  onChanged,
+  base = RECORD_REMOTE_PINS,
+  noun = 'record',
+}) => {
   const [busy, setBusy] = useState(false);
   const job = jobFor(status, cid);
   const action = pinAction(status, job);
@@ -28,8 +35,8 @@ const RemotePinControl = ({ cid, status, onChanged }) => {
     setBusy(false);
     onChanged?.();
   };
-  const pin = () => run(() => requestRemotePin(cid));
-  const checkNow = () => run(() => checkRemotePin(cid));
+  const pin = () => run(() => requestRemotePin(cid, base, noun));
+  const checkNow = () => run(() => checkRemotePin(cid, base));
   const tag = job ? stateTag(job.state) : null;
 
   return (

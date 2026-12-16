@@ -1,6 +1,10 @@
 // Remote pins of held records: ask Pinata to pin a record this server holds under its own CID (pin by CID, never a
 // re-upload, which would give it another CID), then follow the job until Pinata holds it or gives up.
 //
+// The job model is not tied to records: createRemotePins takes what it pins as a `subject` (its CID check, how a
+// held one is looked up, its wording, its jobs file and scheduler job). Records are the default; the owner's own
+// plugin statements use it too (plugin-manager/statements/statement-pins.js, ADR 0033), with a file of their own.
+//
 // A job is queued (Pinata took it and is prechecking, or it waits behind others), searching (Pinata is looking for
 // the record on the IPFS network or retrieving it), pinned or failed. Pinata fetches the record itself, so a node
 // holding it (this one, or a peer that mirrors it) must be reachable until the pin lands; Pinata searches for a day.
@@ -36,6 +40,32 @@ const GAVE_UP = 'Pinata did not pin the record within a day. Make sure a node ho
 const KEY_REJECTED = 'Pinata did not accept the JWT (401): it is invalid or was revoked. Check it on the IPFS page.'
 const GONE = 'Pinata no longer holds the record. Pin it again to bring it back.'
 
+// What record remote pins are of: the default subject (see createRemotePins)
+const RECORD_SUBJECT = Object.freeze({
+  noun: 'record',
+  isCid: isRecordCid,
+  notCid: 'Not a record CID',
+  notConfigured: NOT_CONFIGURED,
+  unsupported: UNSUPPORTED,
+  notHeld: NOT_HELD,
+  noJob: NO_JOB,
+  gaveUp: GAVE_UP,
+  gone: GONE,
+  pinName: (cid) => `void-record-${cid}`,
+  pinnedTitle: 'Record pinned on Pinata',
+  failedTitle: 'Remote pin of a record failed',
+  pinnedBody: (cid) => `Pinata now holds record ${cid} under the same CID.`,
+  failedBody: (job) => `Record ${job.cid}: ${job.error}`,
+  notifySource: 'core:records',
+  dedupPrefix: 'record-remote-pin-',
+  link: '/federation?tab=records',
+  // A 401 from every API is not saved for records: the owner asks per record anyway
+  rememberRejectedKey: false,
+  jobId: JOB_ID,
+  jobName: 'Check remote pins of records',
+  feature: 'federation'
+})
+
 const EMPTY = () => ({ capability: null, jobs: {} })
 
 // A short fingerprint of the JWT: a saved capability answer belongs to the key it was asked with
@@ -52,14 +82,17 @@ const iso = (date) => date.toISOString()
 
 /**
  * @param {object} options
- * @param {object} options.store the record store (list)
+ * @param {object} [options.store] the record store (list); what `lookup` reads by default
+ * @param {(cid) => Promise<{ kind, source } | null>} [options.lookup] a held item's kind and source, or null when this
+ *   server does not hold one it may pin; by default the record store's entry
+ * @param {object} [options.subject] what is pinned: RECORD_SUBJECT's fields (CID check, wording, scheduler job)
  * @param {() => Promise<{ enabled, jwt }>} options.pinataConfig the Pinata settings from ipfs.json
  * @param {object} [options.client] { submit, check } (createPinataPinByCid); built from pinataConfig when absent
  * @param {() => Promise<{ status, message, hostNodes }>} options.reachability whether this node can serve the record
  * @param {(notification) => Promise} options.notify the notification center
  * @param {string} [options.file] where jobs and the capability answer are saved
  */
-const createRemotePins = ({ store, pinataConfig, client, reachability, notify, file = dataPath('federation', 'record-remote-pins.json'), now = () => new Date() }) => {
+const createRemotePins = ({ store, lookup, subject = RECORD_SUBJECT, pinataConfig, client, reachability, notify, file = dataPath('federation', 'record-remote-pins.json'), now = () => new Date() }) => {
   const pinata = client ?? createPinataPinByCid({ jwt: async () => (await pinataConfig()).jwt })
   const read = () => readJson(file, EMPTY())
   const update = (fn) => updateJson(file, EMPTY(), async (state) => {
@@ -88,15 +121,19 @@ const createRemotePins = ({ store, pinataConfig, client, reachability, notify, f
     const jobs = Object.values(state.jobs).sort((a, b) => b.requestedAt.localeCompare(a.requestedAt))
     return {
       configured: Boolean(config),
-      reason: config ? null : NOT_CONFIGURED,
+      reason: config ? null : subject.notConfigured,
       capability: capability
-        ? { supported: capability.supported, api: capability.api, reason: capability.supported ? null : UNSUPPORTED, checkedAt: capability.checkedAt }
+        ? { supported: capability.supported, api: capability.api, reason: capability.supported ? null : capability.rejected ? KEY_REJECTED : subject.unsupported, checkedAt: capability.checkedAt }
         : { supported: null, api: null, reason: null, checkedAt: null },
       jobs
     }
   }
 
-  const held = async (cid) => (typeof cid === 'string' ? (await store.list({ root: cid })).find((e) => e.cid === cid) ?? null : null)
+  const heldRecord = async (cid) => {
+    const entry = typeof cid === 'string' ? (await store.list({ root: cid })).find((e) => e.cid === cid) : null
+    return entry ? { kind: entry.kind, source: sourceOf(entry.origin) } : null
+  }
+  const held = lookup ?? heldRecord
 
   /**
    * Ask Pinata to pin a held record by its CID. Resolves { job, reused }: reused when a job for it is already active
@@ -113,11 +150,11 @@ const createRemotePins = ({ store, pinataConfig, client, reachability, notify, f
   }
 
   const pinOnce = async (cid) => {
-    if (!isRecordCid(cid)) throw new HttpError(400, 'Not a record CID')
+    if (!subject.isCid(cid)) throw new HttpError(400, subject.notCid)
     const entry = await held(cid)
-    if (!entry) throw new HttpError(404, NOT_HELD)
+    if (!entry) throw new HttpError(404, subject.notHeld)
     const config = await configured()
-    if (!config) throw new HttpError(409, NOT_CONFIGURED)
+    if (!config) throw new HttpError(409, subject.notConfigured)
     const state = await read()
     const existing = state.jobs[cid]
     if (existing && (ACTIVE.has(existing.state) || existing.state === 'pinned')) return { job: existing, reused: true }
@@ -128,7 +165,7 @@ const createRemotePins = ({ store, pinataConfig, client, reachability, notify, f
     const apis = known?.supported && known.api === 'legacy' ? ['legacy'] : ['v3', 'legacy']
     const result = await pinata.submit(cid, {
       apis,
-      name: `void-record-${cid}`,
+      name: subject.pinName(cid),
       keyvalues: { source: 'void-server', kind: entry.kind },
       hostNodes: reach.hostNodes ?? []
     }).catch((err) => {
@@ -137,9 +174,16 @@ const createRemotePins = ({ store, pinataConfig, client, reachability, notify, f
     const at = iso(now())
     const key = keyOf(config.jwt)
 
-    // A 401 from every API is a bad key, not a plan answer: nothing is saved, so a new key is asked afresh
+    // A 401 from every API is a bad key, not a plan answer: for records nothing is saved. A subject that pins on its
+    // own (rememberRejectedKey) keeps it as this key's answer, so it is not asked again until Try again; a new key
+    // starts unknown either way
     if (!result.accepted && result.refusals.every((r) => r.status === 401)) {
       console.log(`☁️ Pinata refused the JWT while pinning ${cid} (401)`)
+      if (subject.rememberRejectedKey) {
+        await update((s) => {
+          s.capability = { key, supported: false, rejected: true, api: null, checkedAt: at, refusals: result.refusals }
+        })
+      }
       throw new HttpError(409, KEY_REJECTED)
     }
     if (!result.accepted) {
@@ -147,14 +191,14 @@ const createRemotePins = ({ store, pinataConfig, client, reachability, notify, f
         s.capability = { key, supported: false, api: null, checkedAt: at, refusals: result.refusals }
       })
       console.log(`☁️ Pinata refused pinning ${cid} by CID: ${result.refusals.map((r) => `${r.api} ${r.status}`).join(', ')}`)
-      throw new HttpError(409, UNSUPPORTED)
+      throw new HttpError(409, subject.unsupported)
     }
 
     const { state: jobState, error } = result.remoteStatus ? stateOf(result.remoteStatus) : { state: 'queued', error: null }
     const job = {
       cid,
       kind: entry.kind,
-      source: sourceOf(entry.origin),
+      source: entry.source,
       api: result.api,
       remoteId: result.remoteId,
       state: jobState,
@@ -172,19 +216,19 @@ const createRemotePins = ({ store, pinataConfig, client, reachability, notify, f
       s.capability = { key, supported: true, api: result.api, checkedAt: at }
       s.jobs[cid] = job
     })
-    console.log(`☁️ Asked Pinata to pin record ${cid} by CID (${result.api}): ${job.state}`)
+    console.log(`☁️ Asked Pinata to pin ${subject.noun} ${cid} by CID (${result.api}): ${job.state}`)
     return { job, reused: false }
   }
 
   const settle = async (job) => {
     const pinned = job.state === 'pinned'
     await notify({
-      title: pinned ? 'Record pinned on Pinata' : 'Remote pin of a record failed',
-      body: pinned ? `Pinata now holds record ${job.cid} under the same CID.` : `Record ${job.cid}: ${job.error}`,
+      title: pinned ? subject.pinnedTitle : subject.failedTitle,
+      body: pinned ? subject.pinnedBody(job.cid) : subject.failedBody(job),
       priority: pinned ? 'low' : 'normal',
-      source: 'core:records',
-      dedupKey: `record-remote-pin-${job.cid}`,
-      link: '/federation?tab=records'
+      source: subject.notifySource,
+      dedupKey: `${subject.dedupPrefix}${job.cid}`,
+      link: subject.link
     }).catch((err) => console.log(`⚠️ Remote pin notification failed: ${err?.message}`))
   }
 
@@ -214,12 +258,12 @@ const createRemotePins = ({ store, pinataConfig, client, reachability, notify, f
         // Checked again after it was pinned, and Pinata holds it no more (unpinned there)
         next.state = 'failed'
         next.remoteStatus = null
-        next.error = GONE
+        next.error = subject.gone
       }
     }
     if (ACTIVE.has(next.state) && t.getTime() - Date.parse(job.requestedAt) > GIVE_UP_MS) {
       next.state = 'failed'
-      next.error = GAVE_UP
+      next.error = subject.gaveUp
     }
     const wait = Math.max(backoff(next.checks), Math.min(outage?.retryAfterMs ?? 0, MAX_RETRY_AFTER_MS))
     next.nextCheckAt = ACTIVE.has(next.state) ? later(wait) : null
@@ -234,7 +278,7 @@ const createRemotePins = ({ store, pinataConfig, client, reachability, notify, f
       s.jobs[job.cid] = next
     })
     if (saved === next && next.state !== job.state) {
-      console.log(`☁️ Remote pin of record ${job.cid}: ${next.state}${next.error ? ` (${next.error})` : ''}`)
+      console.log(`☁️ Remote pin of ${subject.noun} ${job.cid}: ${next.state}${next.error ? ` (${next.error})` : ''}`)
       if (!ACTIVE.has(next.state)) await settle(next)
     }
     return { job: saved, outage }
@@ -262,9 +306,9 @@ const createRemotePins = ({ store, pinataConfig, client, reachability, notify, f
    */
   const checkNow = async (cid) => {
     const job = (await read()).jobs[cid]
-    if (!job) throw new HttpError(404, NO_JOB)
+    if (!job) throw new HttpError(404, subject.noJob)
     if (job.state === 'failed') return job
-    if (!(await configured())) throw new HttpError(409, NOT_CONFIGURED)
+    if (!(await configured())) throw new HttpError(409, subject.notConfigured)
     return (await checkCid(cid)).job
   }
 
@@ -314,10 +358,10 @@ const createRemotePins = ({ store, pinataConfig, client, reachability, notify, f
   const start = () => {
     if (jobId) return
     jobId = getScheduler().register({
-      id: JOB_ID,
-      name: 'Check remote pins of records',
+      id: subject.jobId,
+      name: subject.jobName,
       owner: 'core',
-      feature: 'federation',
+      feature: subject.feature,
       schedule: { type: 'interval', everyMs: TICK_MS },
       run: (ctx) => runDue({ signal: ctx.signal })
     }).id
@@ -331,18 +375,23 @@ const createRemotePins = ({ store, pinataConfig, client, reachability, notify, f
   return { status, pin, checkNow, runDue, start, stop }
 }
 
-// This node's reachability for Pinata: the NAT check's status, what the owner should know, and the node's public
-// addresses as host nodes (only when it is publicly reachable: an address Pinata cannot reach fails the job)
-const nodeReachability = async () => {
+// What the owner is told about reaching a record: Pinata fetches it from this node or a peer that mirrors it
+const RECORD_REACH = Object.freeze({
+  public: 'Pinata fetches the record from the IPFS network. Your node is publicly reachable: keep it online until the pin lands (Pinata searches for up to a day).',
+  private: 'Pinata fetches the record from the IPFS network, so a node holding it must be reachable until the pin lands (Pinata searches for up to a day). Your IPFS node is not publicly reachable, so the pin lands only if a peer that mirrors the record is. Forward port 4001 (TCP and UDP) to this node, or keep a reachable mirror online.'
+})
+
+// This node's reachability for Pinata: the NAT check's status, what the owner should know (`messages`: what to say
+// when it is publicly reachable and when not), and the node's public addresses as host nodes (only when it is
+// publicly reachable: an address Pinata cannot reach fails the job)
+const nodeReachability = async (messages = RECORD_REACH) => {
   const ipfsService = require('../../ipfs-service')
   const node = await ipfsService.checkDaemon({ timeout: 5000 }).catch(() => null)
   const nat = node ? await ipfsService.checkNatStatus().catch(() => null) : null
   const status = nat?.status ?? (node ? 'unknown' : 'offline')
   const withPeer = (addr) => (addr.includes('/p2p/') || !node?.peerId ? addr : `${addr}/p2p/${node.peerId}`)
   const hostNodes = status === 'public' ? nat.publicAddrs.map(withPeer) : []
-  const message = status === 'public'
-    ? 'Pinata fetches the record from the IPFS network. Your node is publicly reachable: keep it online until the pin lands (Pinata searches for up to a day).'
-    : 'Pinata fetches the record from the IPFS network, so a node holding it must be reachable until the pin lands (Pinata searches for up to a day). Your IPFS node is not publicly reachable, so the pin lands only if a peer that mirrors the record is. Forward port 4001 (TCP and UDP) to this node, or keep a reachable mirror online.'
+  const message = status === 'public' ? messages.public : messages.private
   return { status, message, hostNodes }
 }
 
@@ -355,7 +404,7 @@ const getRemotePins = () => {
   shared = createRemotePins({
     store: getRecordStore(),
     pinataConfig: async () => (await ipfsService.loadConfig()).pinata ?? {},
-    reachability: nodeReachability,
+    reachability: () => nodeReachability(),
     notify: (notification) => getNotifications().notify(notification)
   })
   return shared
@@ -364,4 +413,4 @@ const getRemotePins = () => {
 // Shutdown hook: removes the job without creating the service
 const stop = () => shared?.stop()
 
-module.exports = { createRemotePins, getRemotePins, stop, BACKOFF_MS, MAX_CHECKS_PER_RUN, UNSUPPORTED, NOT_CONFIGURED, KEY_REJECTED }
+module.exports = { createRemotePins, getRemotePins, stop, nodeReachability, RECORD_SUBJECT, BACKOFF_MS, MAX_CHECKS_PER_RUN, UNSUPPORTED, NOT_CONFIGURED, KEY_REJECTED }

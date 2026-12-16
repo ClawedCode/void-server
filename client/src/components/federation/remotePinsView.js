@@ -71,12 +71,12 @@ export const typedCid = text => {
   return cid || null;
 };
 
-// The toast after asking for a pin: a new job, one still under way, or a record Pinata already holds
-export const reusedPinMessage = answer => {
-  if (!answer?.reused) return 'Pinata is looking for the record';
+// The toast after asking for a pin: a new job, one still under way, or a record (or `noun`) Pinata already holds
+export const reusedPinMessage = (answer, noun = 'record') => {
+  if (!answer?.reused) return `Pinata is looking for the ${noun}`;
   return answer.job?.state === 'pinned'
-    ? 'Pinata already holds this record. Use Check again to see whether it still does.'
-    : 'A remote pin of this record is already under way';
+    ? `Pinata already holds this ${noun}. Use Check again to see whether it still does.`
+    : `A remote pin of this ${noun} is already under way`;
 };
 
 // The check action for one job: Check now while it is active, Check again once pinned (Pinata may have dropped it
