@@ -46,7 +46,7 @@ Published records were the first candidate for carrying listings and reviews. Th
 - Plugins can be found without any central server: each owner's listings and reviews reach their peers, signed and verifiable anywhere. The shipped catalog no longer has to list everything.
 - A listing pins a SHA-256, so a changed or replaced release archive cannot be installed through an old listing; a new release needs a new listing.
 - Discovery is only as wide as the owner's verified and trusted peers, and a statement travels further only when someone vouches for it. That is slower than gossip, on purpose.
-- Statements are not pinned on IPFS. They use the record CID scheme, so pinning them later needs no format change.
+- Statements are not pinned on IPFS. They use the record CID scheme, so pinning them later needs no format change. (The owner's own statements are pinned since [0033](0033-own-plugin-statements-pinned-on-ipfs.md).)
 - A peer can withhold statements (as with records, no head is announced). A peer cannot forge one or change what it says.
 - A peer can bind only wallets that sign for it, at most 8, and only the 2 unbound places are open to anyone else's keys. A peer can still relay another author's genuine statements in one of those places; that changes nothing they say.
 - Capabilities describe what void-server hands a plugin; they are not a sandbox ([0004](0004-plugin-capabilities.md)). The install dialog says so; signing and review make trust visible, they do not make code safe.

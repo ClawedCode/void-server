@@ -118,3 +118,30 @@ export const matchesSearch = (plugin, text) => {
   ];
   return fields.some(f => typeof f === 'string' && f.toLowerCase().includes(q));
 };
+
+// One line for one of the owner's statements in "Your statements": what it says and about which plugin
+const KIND_LABELS = { listing: 'Listing', review: 'Review', retract: 'Retraction' };
+export const ownStatementLine = s => {
+  const name = (s.name || '').replace(/^void-plugin-/, '');
+  if (s.kind === 'review')
+    return `${KIND_LABELS.review} of ${name} ${s.version} ${stars(s.rating)}`;
+  if (s.kind === 'listing') return `${KIND_LABELS.listing} of ${name} ${s.version}`;
+  return `${KIND_LABELS.retract} of a statement about ${name}`;
+};
+
+// What to tell the owner about pinning their statements (`pins` and `own` from GET /api/plugins/directory): why
+// none are pinned, or how many wait for the node; null when every one is pinned (or there are none)
+export const statementPinNotice = (pins, own = []) => {
+  if (!pins?.available || own.length === 0) return null;
+  if (!pins.ipfs)
+    return {
+      kind: 'off',
+      text: 'The IPFS feature is off, so your statements are not pinned. Turn it on in Settings › Features.',
+    };
+  const waiting = own.filter(s => !s.pinned).length;
+  if (!waiting) return null;
+  return {
+    kind: 'waiting',
+    text: `${waiting} of your statements ${waiting === 1 ? 'is' : 'are'} not pinned on your IPFS node yet. They are tried again every 15 minutes.`,
+  };
+};

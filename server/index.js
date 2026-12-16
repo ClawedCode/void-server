@@ -401,6 +401,9 @@ if (!BOOTSTRAP_MODE && bootMigrations.ok) {
   // Register the automated-backup job from data/backup.json
   require('./services/backup-service').start().catch(err => console.log(`❌ Backup schedule failed to start: ${err.message}`));
 
+  // Own plugin statements are pinned on IPFS (and Pinata when set up) by a job under the IPFS feature (ADR 0033)
+  require('./services/plugin-manager/statements/statement-pins').getStatementPins().start(scheduler);
+
   // Remove SuperCollider render containers this server left behind in a crash (no Docker: nothing to do)
   require('./services/audio-engine-service').getAudioEngines().get('supercollider').cleanup()
     .then(removed => { if (removed) console.log(`🧹 Removed ${removed} leftover SuperCollider render container(s)`); });
@@ -564,8 +567,8 @@ const gracefulShutdown = () => {
     .catch(error => console.log(`⚠️ Plugin worker stop failed: ${error.message}`));
 
   // Remove the services' jobs and one-shot timers: backup schedule, federation bootstrap/relay,
-  // peer health checks, record mirror, remote pin checks, canon sync, plugin directory pull, DHT refresh
-  ['./services/backup-service', './services/federation/federation-service', './services/federation/peer-service', './services/federation/records/record-mirror', './services/federation/records/record-remote-pin', './services/federation/canons/canon-service', './services/plugin-manager/statements/plugin-directory', './services/federation/dht-service']
+  // peer health checks, record mirror, remote pin checks, canon sync, plugin directory pull, statement pins, DHT refresh
+  ['./services/backup-service', './services/federation/federation-service', './services/federation/peer-service', './services/federation/records/record-mirror', './services/federation/records/record-remote-pin', './services/federation/canons/canon-service', './services/plugin-manager/statements/plugin-directory', './services/plugin-manager/statements/statement-pins', './services/federation/dht-service']
     .forEach(name => loadedModule(name)?.stop());
 
   // Close the Neo4j driver once running jobs (a backup, say) are done with it; exit waits for it
