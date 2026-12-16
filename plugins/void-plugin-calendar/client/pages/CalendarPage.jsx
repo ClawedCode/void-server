@@ -1139,8 +1139,8 @@ export default function CalendarPage() {
         )}
         {data.capped && (
           <p className="text-sm text-warning" role="status">
-            Too many occurrences to go through at once: the soonest are shown, some repeating events
-            are left out of this list.
+            Too many occurrences and subscribed events to go through at once: the soonest are shown,
+            some repeating and subscribed events are left out of this list.
           </p>
         )}
         {upcoming.length === 0 ? (

@@ -4,7 +4,8 @@
 //                                     one-off events and the occurrences of repeating ones from 31 days back to 31
 //                                     days ahead, labelled in the owner's zone, soonest first; every repeating event
 //                                     with its next occurrence; the owner's own events and those of their
-//                                     subscriptions (`subscriptionId` set: read-only); the subscriptions and their job
+//                                     subscriptions (`subscriptionId` set: read-only; their one-off events only in
+//                                     the window, counted with the occurrences); the subscriptions and their job
 //   POST   /events                   { title, notes?, allDay, date, time?, endDate?, endTime?, timeZone?, repeat? } add one
 //   PUT    /events/:id               the same fields: change one (its memory, if any, is not changed)
 //   DELETE /events/:id               delete one, every occurrence of a repeating one (memories stay)
@@ -108,15 +109,20 @@ function createRouter ({ express, store, subscriptions, schedule, lib, audit, re
     const repeating = events.filter(e => e.repeat)
     const series = new Map(repeating.map(e => [e.id, e]))
     const budget = recurrence.budgetOf(REQUEST_PERIODS)
-    const { occurrences, capped } = recurrence.occurrencesIn(repeating, { from: t - WINDOW_DAYS * time.DAY_MS, to: t + WINDOW_DAYS * time.DAY_MS, zone, limit: MAX_OCCURRENCES, budget })
+    const from = t - WINDOW_DAYS * time.DAY_MS
+    const to = t + WINDOW_DAYS * time.DAY_MS
+    const { occurrences, capped } = recurrence.occurrencesIn(repeating, { from, to, zone, limit: MAX_OCCURRENCES, budget })
+    // Subscribed one-off events count like occurrences: only the window's, within the same cap, the soonest kept
+    const subscribed = events.filter(e => !e.repeat && e.subscriptionId && ev.endsAt(e, zone) > from && ev.startsAt(e, zone) < to)
+    const windowed = [...occurrences, ...subscribed].sort(byStart(zone))
     const seriesViews = repeating.sort(byStart(zone)).map(e => ev.seriesViewOf(e, { zone, now: t, budget }))
     res.json({
       success: true,
       settings,
-      events: [...events.filter(e => !e.repeat), ...occurrences].sort(byStart(zone)).map(e => ev.viewOf(e, { zone, now: t, series: series.get(e.id) || e })),
+      events: [...own.filter(e => !e.repeat), ...windowed.slice(0, MAX_OCCURRENCES)].sort(byStart(zone)).map(e => ev.viewOf(e, { zone, now: t, series: series.get(e.id) || e })),
       series: seriesViews,
       windowDays: WINDOW_DAYS,
-      capped: capped || budget.out,
+      capped: capped || budget.out || windowed.length > MAX_OCCURRENCES,
       subscriptions: (await subscriptions.list()).map(publicView),
       subscriptionJob: jobOf(schedule?.get(JOB.id))
     })

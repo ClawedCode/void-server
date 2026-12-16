@@ -113,6 +113,13 @@ function createSubscriptions ({ dir, lib, web, secrets, zone, audit = () => {}, 
     return out
   }
 
+  // A subscription's address and layer, gone (its entry is not touched)
+  const dropFiles = async (id) => {
+    await secrets.delete(secretName(id))
+    await fs.promises.rm(layerFile(id), { force: true })
+    layers.delete(id)
+  }
+
   const list = async () => (await loadMeta()).subscriptions
   const get = async (id) => (await list()).find(s => s.id === id) || null
   const mustGet = async (id) => {
@@ -207,19 +214,20 @@ function createSubscriptions ({ dir, lib, web, secrets, zone, audit = () => {}, 
     const sub = { id, name: label, host: address.host, tail: address.tail, hash: address.hash, every, nextAt: every ? nextAt(every, t) : null, createdAt: iso(t), refreshedAt: iso(t), failures: 0, lastResult: null }
     const layer = layerOf(sub, parsed, [])
     sub.lastResult = { ok: true, at: iso(t), ...summaryOf(parsed, layer) }
-    await secrets.set(secretName(id), address.url, { description: `Calendar subscription address (${address.host})` })
-    await writeLayer(id, (data) => { data.events = layer })
-    // Checked again where it is written: two adds at once must not both win
-    await updateMeta((data) => {
-      if (data.subscriptions.length >= MAX_SUBSCRIPTIONS) throw new HttpError(400, `At most ${MAX_SUBSCRIPTIONS} subscriptions: remove one first`)
-      if (data.subscriptions.some(s => s.hash === address.hash)) throw new HttpError(409, 'You are already subscribed to this calendar')
-      data.subscriptions.push(sub)
-    }).catch(async (err) => {
-      await secrets.delete(secretName(id))
-      await fs.promises.rm(layerFile(id), { force: true })
-      layers.delete(id)
+    // Any step failing takes back the ones before it: no address or layer is left without its subscription
+    try {
+      await secrets.set(secretName(id), address.url, { description: `Calendar subscription address (${address.host})` })
+      await writeLayer(id, (data) => { data.events = layer })
+      // Checked again where it is written: two adds at once must not both win
+      await updateMeta((data) => {
+        if (data.subscriptions.length >= MAX_SUBSCRIPTIONS) throw new HttpError(400, `At most ${MAX_SUBSCRIPTIONS} subscriptions: remove one first`)
+        if (data.subscriptions.some(s => s.hash === address.hash)) throw new HttpError(409, 'You are already subscribed to this calendar')
+        data.subscriptions.push(sub)
+      })
+    } catch (err) {
+      await dropFiles(id)
       throw err
-    })
+    }
     return { subscription: sub, summary: sub.lastResult }
   }
 
@@ -235,8 +243,6 @@ function createSubscriptions ({ dir, lib, web, secrets, zone, audit = () => {}, 
       const url = await secrets.get(secretName(sub.id))
       if (!url) throw new HttpError(410, 'The address of this subscription is gone: remove it and add it again')
       const parsed = await fetchCalendar({ url, host: sub.host }, signal)
-      // Unsubscribed while it was fetched: nothing to write back
-      if (!(await get(sub.id))) throw new HttpError(404, 'No such subscription')
       const layer = await writeLayer(sub.id, (data) => {
         data.events = layerOf(sub, parsed, data.events)
         return data.events
@@ -249,6 +255,11 @@ function createSubscriptions ({ dir, lib, web, secrets, zone, audit = () => {}, 
         Object.assign(found, { refreshedAt: iso(t), failures: 0, lastResult: summary, nextAt: found.every ? nextAt(found.every, t) : null })
         return found
       })
+      // Unsubscribed while it was fetched or written: the layer just written goes too
+      if (!updated) {
+        await dropFiles(sub.id)
+        throw new HttpError(404, 'No such subscription')
+      }
       return { subscription: updated, summary }
     } catch (err) {
       // Not the subscription's fault (the web capability or the site asks to slow down, or the job was stopped): it
@@ -275,6 +286,8 @@ function createSubscriptions ({ dir, lib, web, secrets, zone, audit = () => {}, 
     if (name !== undefined && (typeof name !== 'string' || !ev.cleanText(name, MAX_NAME))) throw new HttpError(400, `name must be text of 1-${MAX_NAME} characters`)
     return updateMeta((data) => {
       const found = data.subscriptions.find(s => s.id === id)
+      // Removed while this change was on its way
+      if (!found) throw new HttpError(404, 'No such subscription')
       if (name !== undefined) found.name = ev.cleanText(name, MAX_NAME)
       if (every !== undefined) {
         found.every = every
@@ -290,9 +303,7 @@ function createSubscriptions ({ dir, lib, web, secrets, zone, audit = () => {}, 
   const remove = async (id) => {
     const sub = await mustGet(id)
     await updateMeta((data) => { data.subscriptions = data.subscriptions.filter(s => s.id !== sub.id) })
-    await secrets.delete(secretName(sub.id))
-    await fs.promises.rm(layerFile(sub.id), { force: true })
-    layers.delete(sub.id)
+    await dropFiles(sub.id)
     return sub
   }
 

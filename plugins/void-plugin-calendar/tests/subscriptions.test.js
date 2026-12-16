@@ -7,8 +7,9 @@ const assert = require('node:assert/strict')
 const fs = require('fs')
 const http = require('http')
 const path = require('path')
-const { startCalendar } = require('./harness')
-const { addressOf, EVERY } = require('../server/subscriptions')
+const { startCalendar, manifest, buildPluginContext } = require('./harness')
+const { tmpDir } = require('../../../tests/unit/helpers/tmp-dir')
+const { addressOf, EVERY, createSubscriptions } = require('../server/subscriptions')
 const { HttpError } = require('../../../server/lib/http-error')
 
 const TOKEN = 'Sx9tok3nPrivateQ7'
@@ -267,4 +268,52 @@ test('addressOf: webcal is https, credentials and local names are refused, the t
   for (const bad of ['https://user:pw@example.org/c.ics', 'https://localhost/c.ics', 'mailto:a@example.org', '', 'x'.repeat(3000), 42]) {
     assert.throws(() => addressOf(bad, { HttpError }), { status: 400 }, String(bad).slice(0, 40))
   }
+})
+
+test('only the window\'s subscribed events are listed, counted with the occurrences', async () => {
+  remote.routes[secretPath] = { body: file([vevent('old@team.example', 'Long ago', '20261001T100000'), vevent('soon@team.example', 'Soon', '20261220T100000'), vevent('late@team.example', 'Far ahead', '20270301T100000')]) }
+  await cal.call('POST', '/subscriptions', { url: `${origin}${secretPath}` })
+  const { body } = await cal.call('GET', '/events')
+  assert.deepEqual(body.events.map(e => e.title), ['Soon'])
+  assert.equal(body.capped, false)
+})
+
+// The subscriptions module on its own, with an in-memory secrets store and a calendar that answers at once, for
+// what happens when steps fail or the owner unsubscribes midway
+function bare ({ fetch, failLayer = false }) {
+  const dataRoot = tmpDir('calendar-subs-')
+  const { lib } = buildPluginContext({ manifest: manifest(), pluginName: 'void-plugin-calendar', mountPath: '/calendar', inTree: true, core: { dataRoot } })
+  const stored = new Map()
+  const secrets = { set: async (n, v) => stored.set(n, v), get: async (n) => stored.get(n) ?? null, delete: async (n) => stored.delete(n) }
+  const updateJson = (f, fallback, fn, opts) => (failLayer && f.includes(`${path.sep}layers${path.sep}`) ? Promise.reject(new Error('disk full')) : lib.updateJson(f, fallback, fn, opts))
+  const dir = path.join(dataRoot, 'subs')
+  const subs = createSubscriptions({ dir, lib: { ...lib, updateJson }, web: { fetch }, secrets, zone: async () => 'Europe/Berlin', pause: async () => {} })
+  return { subs, stored, dir }
+}
+const answer = async () => ({ ok: true, status: 200, text: work() })
+
+test('a layer that cannot be written takes the stored address back with it', async () => {
+  const { subs, stored } = bare({ fetch: answer, failLayer: true })
+  await assert.rejects(subs.add({ url: 'https://calendar.example.org/private/abc.ics' }), /disk full/)
+  assert.equal(stored.size, 0)
+  assert.deepEqual(await subs.list(), [])
+})
+
+test('a change to a subscription removed meanwhile is a 404, not a crash', async () => {
+  const { subs } = bare({ fetch: answer })
+  const { subscription } = await subs.add({ url: 'https://calendar.example.org/private/abc.ics' })
+  const [removed, updated] = await Promise.allSettled([subs.remove(subscription.id), subs.update(subscription.id, { every: 'daily' })])
+  assert.equal(removed.status, 'fulfilled')
+  assert.equal(updated.reason?.status, 404)
+})
+
+test('unsubscribing while a refresh is fetching leaves no layer behind', async () => {
+  let unsubscribe = null
+  const { subs, stored, dir } = bare({ fetch: async () => { if (unsubscribe) await unsubscribe(); return answer() } })
+  const { subscription } = await subs.add({ url: 'https://calendar.example.org/private/abc.ics' })
+  unsubscribe = () => subs.remove(subscription.id)
+  await assert.rejects(subs.refresh(subscription.id), { status: 404 })
+  assert.equal(fs.existsSync(path.join(dir, 'layers', `${subscription.id}.json`)), false)
+  assert.equal(stored.size, 0)
+  assert.deepEqual(await subs.events(), [])
 })
