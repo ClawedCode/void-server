@@ -67,6 +67,9 @@ test('fetchWikipedia asks the REST API for the article with HTML and keeps its r
 test('fetchWikipedia answers 404 for a missing article and 502 for anything that is not one', async () => {
   await assert.rejects(fetchWikipedia(parse('Nope'), { web: stubWeb({ ok: false, status: 404, text: '{}' }), HttpError }), (err) => err.status === 404)
   await assert.rejects(fetchWikipedia(parse('Nope'), { web: stubWeb({ ok: false, status: 503, text: '' }), HttpError }), (err) => err.status === 502)
+  await assert.rejects(fetchWikipedia(parse('Nope'), { web: stubWeb({ ok: false, status: 429, text: '' }), HttpError }), (err) => err.status === 429 && err.code === 'rate-limited')
+  await assert.rejects(fetchWikipediaLatest(parse('Nope'), { web: stubWeb({ ok: false, status: 429, text: '' }), HttpError }), (err) => err.status === 429 && err.code === 'rate-limited')
+  await assert.rejects(fetchPage(parse('https://docs.example.org/x'), { web: stubWeb({ ok: false, status: 429, contentType: 'text/html', text: '' }), HttpError }), (err) => err.status === 429 && /The page is rate-limiting/.test(err.message))
   for (const text of ['not json', article({ html: 7 }), article({ latest: { id: 'x' } }), article({ latest: { id: -1 } })]) {
     await assert.rejects(fetchWikipedia(parse('Nope'), { web: stubWeb({ text }), HttpError }), (err) => err.status === 502)
   }

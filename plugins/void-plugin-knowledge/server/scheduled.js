@@ -65,12 +65,17 @@ function createScheduledRefresh ({
     })
   }
 
+  const isDue = (source, t) => Boolean(source?.refresh) && !source.archived && Date.parse(source.refresh.nextAt) <= t
+
   /**
    * Refresh a source now (the button, or a scheduled run) and reschedule it from this check. Audited as
    * source.refresh, with `scheduled: true` for a scheduled run (req is null then: the actor is the system).
    */
   const refresh = async (id, { req = null, scheduled = false } = {}) => {
-    const { source, changed } = await ingest.refresh(id)
+    // A scheduled refresh checks again, under the ingest lock, that the source is still due
+    const done = await ingest.refresh(id, scheduled ? { shouldRun: (current) => isDue(current, now()) } : {})
+    if (done.skipped) return done
+    const { source, changed } = done
     const updated = await store.updateRefresh(id, (current) => current && { every: current.every, nextAt: nextAt(current.every, Date.parse(source.lastCheckedAt)) })
     audit(req, 'source.refresh', id, { kind: source.kind, changed, revision: source.revisions.length, ...(scheduled && { scheduled: true }), ...changesOf(source, changed) })
     return { source: updated || source, changed }
@@ -82,8 +87,6 @@ function createScheduledRefresh ({
     const message = err?.status ? String(err.message).slice(0, MAX_ERROR) : 'Unexpected error: see the server log'
     return { every: current.every, nextAt: nextAt(current.every, now(), failures), failures, lastError: { message, status: err?.status || null, at: iso(now()) } }
   })
-
-  const isDue = (source, t) => Boolean(source?.refresh) && !source.archived && Date.parse(source.refresh.nextAt) <= t
 
   /** The scheduler job's run: refresh the sources that are due. Resolves { due, checked, changed, failed }. */
   const runDue = async ({ signal, log: jobLog = log } = {}) => {
@@ -101,16 +104,17 @@ function createScheduledRefresh ({
     for (const [i, { id }] of due.slice(0, PER_RUN).entries()) {
       if (signal?.aborted) break
       if (i > 0 && !await pause(PAUSE_MS, signal).then(() => true, () => false)) break
-      // The owner may have switched it off, archived, refreshed or deleted it meanwhile
-      if (!isDue(await store.get(id), now())) continue
       const result = await refresh(id, { scheduled: true }).catch(err => ({ err }))
+      // The owner switched it off, archived or refreshed it meanwhile
+      if (result.skipped) continue
       if (!result.err) {
         outcome.checked++
         if (result.changed) outcome.changed++
         continue
       }
       const { err } = result
-      // Not the source's fault: it stays due for the next run
+      // Not the source's fault (the graph is down, or the web capability or the site itself asks us to slow down):
+      // it stays due for the next run
       if (err.status === 503 || err.status === 429) {
         jobLog(`stopped early (${err.code || err.status}); the rest stay due`)
         break

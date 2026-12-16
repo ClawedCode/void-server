@@ -7,8 +7,9 @@ const assert = require('node:assert/strict')
 const path = require('path')
 const { createSourceStore } = require('../server/store')
 const { createScheduledRefresh, PER_RUN, MAX_BACKOFF } = require('../server/scheduled')
+const { createIngest } = require('../server/ingest')
 const { HttpError } = require('../../../server/lib/http-error')
-const { readJson, updateJson } = require('../../../server/lib/atomic-json')
+const { readJson, updateJson, withLock } = require('../../../server/lib/atomic-json')
 const { tmpDir } = require('../../../tests/unit/helpers/tmp-dir')
 
 const DAY = 86_400_000
@@ -24,11 +25,15 @@ const setup = async (t, { sources = 2, random = () => 0 } = {}) => {
     const source = await store.add({ kind: 'page', url: `https://docs.example.org/${i}`, title: `Page ${i}` }, { retrievedAt: iso(T0), chunks: [] }, { HttpError })
     ids.push(source.id)
   }
-  const calls = { refreshed: [], running: 0, maxRunning: 0, audits: [], pauses: 0 }
+  const calls = { refreshed: [], running: 0, maxRunning: 0, audits: [], pauses: 0, waiting: null }
   const outcomes = new Map() // id -> 'changed' | Error
   const graph = { available: true }
   const ingest = {
-    refresh: async (id) => {
+    refresh: async (id, { shouldRun } = {}) => {
+      // What the owner does while the run waits for the ingest lock
+      await calls.waiting?.(id)
+      const current = await store.get(id)
+      if (shouldRun && !shouldRun(current)) return { skipped: true }
       calls.running++
       calls.maxRunning = Math.max(calls.maxRunning, calls.running)
       await new Promise(resolve => setImmediate(resolve))
@@ -186,22 +191,45 @@ test('a run takes at most PER_RUN sources, and stops between sources when the pl
   assert.deepEqual(calls.refreshed, [])
 })
 
-test('a source switched off, archived or deleted after the run began is left alone', async (t) => {
-  const { store, scheduled, ids, calls, clock } = await setup(t, { sources: 3 })
+test('a source switched off, archived or refreshed while the run waited for the lock is not fetched', async (t) => {
+  const { store, scheduled, ids, calls, clock } = await setup(t, { sources: 4 })
   for (const id of ids) await scheduled.setEvery(id, 'daily')
   clock.now = T0 + 2 * DAY
-  const realGet = store.get
-  // The owner acts while the first source is being refreshed
-  let acted = false
-  store.get = async (id) => {
-    if (!acted && calls.refreshed.length === 1) {
-      acted = true
-      await scheduled.setEvery(ids[1], null)
-      await store.remove(ids[2])
-    }
-    return realGet(id)
+  calls.waiting = async (id) => {
+    if (id === ids[3]) calls.waiting = null
+    if (id === ids[1]) await scheduled.setEvery(ids[1], null)
+    if (id === ids[2]) await store.setArchived(ids[2], true)
+    if (id === ids[3]) await scheduled.refresh(ids[3]) // the owner's own refresh got the lock first
   }
   const outcome = await scheduled.runDue()
-  assert.deepEqual(calls.refreshed, [ids[0]])
-  assert.equal(outcome.failed, 0)
+  assert.deepEqual(calls.refreshed, [ids[0], ids[3]], 'only the first source and the owner\'s own refresh ran')
+  assert.deepEqual(outcome, { due: 4, checked: 1, changed: 0, failed: 0 })
+  assert.deepEqual(calls.audits.map(a => [a.target, a.detail.scheduled]), [[ids[0], true], [ids[3], undefined]], 'nothing skipped is audited as scheduled')
+})
+
+test('a site answering 429 stops the run without blaming the source; a manual refresh says to try later', async (t) => {
+  const lib = { HttpError, readJson, updateJson, withLock }
+  const store = createSourceStore({ file: path.join(tmpDir('knowledge-scheduled-', t), 'sources.json'), lib })
+  const ids = []
+  for (const n of [0, 1]) {
+    ids.push((await store.add({ kind: 'page', url: `https://docs.example.org/${n}`, title: `Page ${n}` }, { retrievedAt: iso(T0), chunks: [] }, { HttpError })).id)
+  }
+  const fetched = []
+  const web = { fetch: async (url) => { fetched.push(url); return { ok: false, status: 429, url, contentType: 'text/plain', etag: null, lastModified: null, text: '' } } }
+  const memoryScope = { available: async () => true, get: async (batch) => batch.map(() => null) }
+  const ingest = createIngest({ store, memoryScope, web, lib })
+  const clock = { now: T0 }
+  const scheduled = createScheduledRefresh({ store, ingest, memoryScope, audit: () => {}, lib, now: () => clock.now, random: () => 0, pause: async () => {} })
+  for (const id of ids) await scheduled.setEvery(id, 'daily')
+  clock.now = T0 + 2 * DAY
+
+  assert.deepEqual(await scheduled.runDue(), { due: 2, checked: 0, changed: 0, failed: 0 })
+  assert.equal(fetched.length, 1, 'the second source is not sent to the same throttling site')
+  for (const id of ids) {
+    const { refresh } = await store.get(id)
+    assert.equal(refresh.failures, undefined)
+    assert.equal(refresh.lastError, undefined)
+    assert.ok(Date.parse(refresh.nextAt) <= clock.now, 'still due')
+  }
+  await assert.rejects(scheduled.refresh(ids[0]), (err) => err.status === 429 && err.code === 'rate-limited' && /rate-limiting requests \(HTTP 429\): try again later/.test(err.message))
 })

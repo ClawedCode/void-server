@@ -125,10 +125,15 @@ function createIngest ({ store, memoryScope, web, lib, log = () => {}, now = () 
     })
   }
 
-  /** Fetch a source again. Resolves { source, changed }; a changed source gains a revision. */
-  const refresh = (id) => withLock(LOCK, async () => {
+  /**
+   * Fetch a source again. Resolves { source, changed }; a changed source gains a revision. `shouldRun(source)` is
+   * asked once the lock is held (a scheduled run: the source may have been switched off, archived or refreshed while
+   * it waited); when it says no, nothing is fetched and this resolves { skipped: true }.
+   */
+  const refresh = (id, { shouldRun } = {}) => withLock(LOCK, async () => {
     const source = await store.get(id)
     if (!source) throw new HttpError(404, 'No such source')
+    if (shouldRun && !shouldRun(source)) return { skipped: true }
     await requireGraph()
     const latest = source.revisions.at(-1)
     // A passage whose memory the owner deleted is written again, even when the source itself did not change

@@ -26,8 +26,8 @@ Off for every source until you choose an interval on its card. The card then say
 
 - Each scheduled check is the same refresh as the button: same fetch, same cleaning and checks, same append-only revision, audited the same way and marked `scheduled`.
 - One job, **Knowledge: refresh scheduled sources** (`void-plugin-knowledge:refresh`, every hour, under **Settings › Jobs**, where you can pause it or run it now), refreshes the sources that are due: oldest first, one at a time, 3 seconds apart, at most 20 a run. A source's next check is its last check (manual or scheduled) plus the interval plus a random delay of up to a tenth of the interval, so sources you set together are spread out.
-- A failed scheduled check is tried again after twice the interval, then four times, and so on (at most 60 days), and the card shows the error. A successful refresh, or choosing the interval again, clears it. Hitting the web capability's rate limit or a disconnected memory graph ends the run without counting against any source; they stay due.
-- Archived sources are not checked. Two refreshes never run at once (they share one lock with adding and deleting). Disabling the plugin removes the job; a run in progress stops after the source in hand.
+- A failed scheduled check is tried again after twice the interval, then four times, and so on (at most 60 days), and the card shows the error. A successful refresh, or choosing the interval again, clears it. Hitting the web capability's rate limit, a site answering 429 (a refresh you press then says to try later) or a disconnected memory graph ends the run without counting against any source; they stay due.
+- Archived sources are not checked. Whether a source is still due is checked again once the run holds the ingest lock, so one you switched off, archived or refreshed meanwhile is not fetched. Two refreshes never run at once (they share one lock with adding and deleting). Disabling the plugin removes the job; a run in progress stops after the source in hand.
 
 ## Fetching
 
