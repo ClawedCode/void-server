@@ -2,25 +2,25 @@
 // titles and times only (never notes), and only when the message is about time or names an upcoming event, so a
 // chat about something else is not handed the owner's schedule. The server wraps the block as untrusted plugin data
 // within the shared budget; the owner can switch it off on Plugins › Connections. Imported events whose text showed
-// prompt-injection signals are left out.
+// prompt-injection signals are left out. Repeating events count once per occurrence in the window, and expanding them
+// stops at MAX_OCCURRENCES.
 const time = require('./time')
-const { whenLabel, endsAt, startsAt } = require('./events')
+const { whenLabel, startsAt } = require('./events')
+const { occurrencesIn } = require('./recurrence')
 
 const WINDOW_DAYS = 7
 const MAX_EVENTS = 8
+const MAX_OCCURRENCES = 500
 const MAX_TOKENS = 200
 const TIME_WORDS = /\b(?:today|tonight|tomorrow|yesterday|week|weekend|month|calendar|schedule[ds]?|agenda|appointments?|meetings?|events?|plans?|planned|busy|free|available|when|deadlines?|due|remind(?:er)?|soon|upcoming|next|morning|afternoon|evening|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun)\b/i
 const CLOCK = /\b\d{1,2}(?::\d{2})?\s?(?:am|pm)\b|\b\d{1,2}:\d{2}\b/i
 
 const words = (text) => new Set(String(text).toLowerCase().match(/\p{L}{4,}/gu) || [])
 
-/** The events overlapping the next WINDOW_DAYS, soonest first, without flagged imports */
-function upcoming (events, { zone, now }) {
-  const until = now + WINDOW_DAYS * time.DAY_MS
-  return events
-    .filter(e => !e.signals?.length && endsAt(e, zone) > now && startsAt(e, zone) < until)
-    .sort((a, b) => startsAt(a, zone) - startsAt(b, zone))
-}
+/** The events and occurrences overlapping the next WINDOW_DAYS, soonest first, without flagged imports */
+const upcoming = (events, { zone, now }) =>
+  occurrencesIn(events, { from: now, to: now + WINDOW_DAYS * time.DAY_MS, zone, limit: MAX_OCCURRENCES })
+    .occurrences.filter(e => !e.signals?.length)
 
 /** Whether a message is about time, or names one of `events` */
 function relevant (message, events) {

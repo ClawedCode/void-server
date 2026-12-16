@@ -5,8 +5,11 @@
 // Stored, all-day: { allDay: true, startDate, endDate ('YYYY-MM-DD', endDate inclusive) }
 // Both: id, uid (the iCalendar UID), title, notes, source ('manual' or 'ics'), signals (injection signal codes of
 // imported text), createdAt, updatedAt, memoryId and rememberedAt once the owner turned it into a memory.
+// A repeating event (its times are those of its first occurrence) also has repeat (the rule, see recurrence.js),
+// exdates (skipped occurrence dates), overrides ({ date: changed occurrence }) and remembered ({ date: memory id }).
 const crypto = require('crypto')
 const time = require('./time')
+const recurrence = require('./recurrence')
 
 const MAX_TITLE = 200
 const MAX_NOTES = 2000
@@ -76,14 +79,16 @@ function textFromInput (input, { HttpError }) {
   return { title, notes: cleanText(input.notes, MAX_NOTES) }
 }
 
-// When the event ends, as an instant: a timed event at its end (or start), an all-day one at the start of the day
-// after its last day, in the owner's zone
-const endsAt = (event, zone) => (event.allDay
-  ? time.zonedToInstant({ ...time.parseDate(time.addDays(event.endDate, 1)), hour: 0, minute: 0 }, zone)
-  : Date.parse(event.end || event.start))
-const startsAt = (event, zone) => (event.allDay
-  ? time.zonedToInstant({ ...time.parseDate(event.startDate), hour: 0, minute: 0 }, zone)
-  : Date.parse(event.start))
+const { startsAt, endsAt } = recurrence
+
+/**
+ * The repeat rule the owner chose for an event with these times: the rule, null for none, or an HttpError (400).
+ * Checked against the first occurrence's date (in the event's own zone for a timed event).
+ */
+function repeatFromInput (input, times, { HttpError }) {
+  const startDate = times.allDay ? times.startDate : time.dateIn(Date.parse(times.start), times.timeZone)
+  return recurrence.ruleFromInput(input.repeat, { startDate, HttpError })
+}
 
 /** "Wed 16 Dec 2026, 14:00–15:00", "Wed 16 Dec 2026 (all day)" or a range, in zone `zone` */
 function whenLabel (event, zone) {
@@ -100,29 +105,56 @@ function whenLabel (event, zone) {
     : `${time.momentLabel(start, zone)} – ${time.momentLabel(end, zone)}`
 }
 
-/** An event as the page gets it: stored fields plus labels in the owner's zone and its own local fields for editing */
-function viewOf (event, { zone, now }) {
-  const own = event.allDay ? null : event.timeZone
-  const local = event.allDay
-    ? { date: event.startDate, endDate: event.endDate === event.startDate ? '' : event.endDate, time: '', endTime: '' }
-    : (() => {
-        const s = time.partsAt(Date.parse(event.start), own)
-        const e = event.end ? time.partsAt(Date.parse(event.end), own) : null
-        const sDate = time.dateString(s)
-        const eDate = e ? time.dateString(e) : ''
-        return { date: sDate, time: time.timeString(s), endDate: eDate && eDate !== sDate ? eDate : '', endTime: e ? time.timeString(e) : '' }
-      })()
-  const day = event.allDay ? event.startDate : time.dateIn(Date.parse(event.start), zone)
-  const ends = endsAt(event, zone)
+// An event's own local dates and times, for editing (a repeating event's are its first occurrence's)
+function localOf (event) {
+  if (event.allDay) return { date: event.startDate, endDate: event.endDate === event.startDate ? '' : event.endDate, time: '', endTime: '' }
+  const s = time.partsAt(Date.parse(event.start), event.timeZone)
+  const e = event.end ? time.partsAt(Date.parse(event.end), event.timeZone) : null
+  const sDate = time.dateString(s)
+  const eDate = e ? time.dateString(e) : ''
+  return { date: sDate, time: time.timeString(s), endDate: eDate && eDate !== sDate ? eDate : '', endTime: e ? time.timeString(e) : '' }
+}
+
+/** "Every week on Mon", or null for an event that does not repeat */
+const repeatLabel = (event) => (event.repeat ? recurrence.describe(event.repeat, recurrence.shapeOf(event).startDate) : null)
+
+/**
+ * An event or an occurrence as the page gets it: stored fields plus labels in the owner's zone, and the local fields
+ * of its series (`series`, the event itself for a one-off) for editing
+ */
+function viewOf (item, { zone, now, series = item }) {
+  const own = item.allDay ? null : item.timeZone
+  const day = item.allDay ? item.startDate : time.dateIn(Date.parse(item.start), zone)
+  const ends = endsAt(item, zone)
+  const { overrides, exdates, remembered, ...fields } = item
   return {
-    ...event,
-    when: whenLabel(event, zone),
-    ownWhen: own && own !== zone ? `${whenLabel(event, own)} (${own})` : null,
+    ...fields,
+    repeat: series.repeat || null,
+    repeatLabel: repeatLabel(series),
+    when: whenLabel(item, zone),
+    ownWhen: own && own !== zone ? `${whenLabel(item, own)} (${own})` : null,
     day,
     dayLabel: time.dayLabel(day),
     passed: ends <= now,
-    ongoing: startsAt(event, zone) <= now && ends > now,
-    local
+    ongoing: startsAt(item, zone) <= now && ends > now,
+    local: localOf(series)
+  }
+}
+
+/**
+ * A repeating event as the page's list of them gets it: its first occurrence's labels, how it repeats, its next
+ * occurrence (null once it has ended), and how many of its occurrences were skipped, changed and remembered
+ */
+function seriesViewOf (event, { zone, now }) {
+  const next = recurrence.nextOccurrence(event, { now, zone })
+  return {
+    ...viewOf(event, { zone, now }),
+    passed: !next,
+    ongoing: false,
+    next: next ? { occurrence: next.occurrence, when: whenLabel(next, zone), changed: next.changed } : null,
+    skipped: event.exdates?.length || 0,
+    changes: Object.keys(event.overrides || {}).length,
+    rememberedCount: Object.keys(event.remembered || {}).length
   }
 }
 
@@ -132,8 +164,11 @@ function viewOf (event, { zone, now }) {
 const OWN_SOURCE = 'calendar'
 const IMPORT_SOURCE = 'calendar-import'
 
-/** Deterministic memory id for an event: turning it into a memory twice cannot make two */
-const memoryIdOf = (event) => `mem_cal_${event.id.slice('evt_'.length)}`
+/**
+ * Deterministic memory id for an event, or for one occurrence of a repeating event (its date appended): turning it
+ * into a memory twice cannot make two
+ */
+const memoryIdOf = (event, occurrence = null) => `mem_cal_${event.id.slice('evt_'.length)}${occurrence ? `_${occurrence.replace(/-/g, '')}` : ''}`
 
 /**
  * Why an event cannot become a memory (an HttpError), or null: it has not ended yet (409) or its imported text was
@@ -150,16 +185,17 @@ function rememberRefusal (event, { zone, now, HttpError }) {
  * file is someone else's text: its text passes core's plugin-text neutralisation (`neutralize`, ctx.lib.neutralizeText)
  * and the memory gets the untrusted source `calendar-import`; the owner's own events keep `calendar`.
  */
-function memoryOf (event, { zone, neutralize }) {
+function memoryOf (event, { zone, neutralize, series = event }) {
   const imported = event.source === 'ics'
   const when = whenLabel(event, event.allDay ? zone : event.timeZone)
   const tz = event.allDay ? '' : ` (${event.timeZone})`
   const text = event.notes ? `${event.title}\n\n${event.notes}` : event.title
+  const repeats = series.repeat ? `, one occurrence of a repeating event (${repeatLabel(series).replace(/^E/, 'e')})` : ''
   return {
-    id: memoryIdOf(event),
+    id: memoryIdOf(event, event.occurrence || null),
     content: {
       text: imported ? neutralize(text) : text,
-      context: `Calendar event: ${when}${tz}${imported ? ', imported from a calendar file' : ''}`,
+      context: `Calendar event: ${when}${tz}${repeats}${imported ? ', imported from a calendar file' : ''}`,
       impact: '',
       significance: 'normal'
     },
@@ -170,4 +206,4 @@ function memoryOf (event, { zone, neutralize }) {
   }
 }
 
-module.exports = { MAX_TITLE, MAX_NOTES, cleanText, newId, timesFromInput, textFromInput, whenLabel, viewOf, endsAt, startsAt, memoryIdOf, memoryOf, rememberRefusal }
+module.exports = { MAX_TITLE, MAX_NOTES, cleanText, newId, timesFromInput, textFromInput, repeatFromInput, whenLabel, viewOf, seriesViewOf, endsAt, startsAt, memoryIdOf, memoryOf, rememberRefusal }

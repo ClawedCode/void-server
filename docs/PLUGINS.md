@@ -971,7 +971,7 @@ Signing needs the wallet feature and a wallet (the first wallet is the signer). 
 |--------|------------|
 | [void-plugin-animation](../plugins/void-plugin-animation/README.md) | Generative animation workspace: content skills rendered to video, AI review, IPFS export |
 | [void-plugin-ascii](../plugins/void-plugin-ascii/README.md) | ASCII block letters and pure text tools for MCP clients and inline calls |
-| [void-plugin-calendar](../plugins/void-plugin-calendar/README.md) | Local events with explicit time zones, offered to chat when a message is about time; a passed event becomes a memory when the owner chooses; iCalendar import and export |
+| [void-plugin-calendar](../plugins/void-plugin-calendar/README.md) | Local events with explicit time zones, repeating ones expanded in a window with their wall-clock time kept across daylight-saving changes, offered to chat when a message is about time; a passed event (or occurrence) becomes a memory when the owner chooses; iCalendar import and export |
 | [void-plugin-cards](../plugins/void-plugin-cards/README.md) | Neutral text cards rendered to PNG |
 | [void-plugin-chat](../plugins/void-plugin-chat/README.md) | Peer chat: direct messages with federation peers, sealed and signed, off until turned on, without engagement mechanics |
 | [void-plugin-devtools](../plugins/void-plugin-devtools/README.md) | Owner-only processes (with kill), git for the checkout and an agent console for CLI harness presets; grants full process, git and agent control to the owner session |

@@ -1,16 +1,26 @@
 // iCalendar (RFC 5545) in and out, kept small and defensive.
 //
-// Import reads VEVENTs from a calendar file: UID, SUMMARY, DESCRIPTION, DTSTART, DTEND or DURATION, STATUS. Dates
-// (VALUE=DATE) become all-day events; times in UTC ("Z") are instants; times with a TZID are read in that zone when
-// the runtime knows it (aliases and a leading "/" accepted), otherwise in the owner's zone, as are floating times,
-// and the summary counts them. Recurring events (RRULE) are imported as their first occurrence and counted;
-// overridden occurrences (RECURRENCE-ID) and cancelled events are skipped. VTIMEZONE definitions are not read: the
-// runtime's zone data is. Anything malformed is skipped with a reason, never fatal; the input is bounded (size,
-// lines, nesting, events) before any of it is read.
+// Import reads VEVENTs from a calendar file: UID, SUMMARY, DESCRIPTION, DTSTART, DTEND or DURATION, STATUS, RRULE,
+// EXDATE and RECURRENCE-ID. Dates (VALUE=DATE) become all-day events; times in UTC ("Z") are instants; times with a
+// TZID are read in that zone when the runtime knows it (aliases and a leading "/" accepted), otherwise in the owner's
+// zone, as are floating times, and the summary counts them. A repeating event keeps its rule when the rule is in the
+// subset recurrence.js reads, with its skipped dates (EXDATE) and its changed occurrences (a VEVENT with the same UID
+// and a RECURRENCE-ID; a cancelled one becomes a skipped date); a rule outside the subset imports the event as its
+// first occurrence, and the summary says so and names the parts it did not read. A changed occurrence without its
+// series in the file, and cancelled events, are skipped. VTIMEZONE definitions are not read: the runtime's zone data
+// is. Anything malformed is skipped with a reason, never fatal; the input is bounded (size, lines, nesting, events)
+// before any of it is read.
 //
 // Export writes every event with its UID: timed events in UTC (with X-VOID-TIMEZONE naming the zone it was entered
-// in, which an import here reads back), all-day events as dates. Lines are folded at 75 octets, CRLF.
+// in, which an import here reads back), all-day events as dates. A repeating timed event is written in its own zone
+// (TZID, with a VTIMEZONE built from the runtime's zone data) so another calendar keeps its wall-clock time across
+// daylight-saving changes; its rule, skipped dates and changed occurrences go with it. Lines are folded at 75 octets,
+// CRLF.
 const time = require('./time')
+const recurrence = require('./recurrence')
+const { vtimezone } = require('./vtimezone')
+
+const { utcStamp, pad } = time
 
 const MAX_BYTES = 1024 * 1024
 const MAX_LINES = 100_000
@@ -107,7 +117,9 @@ const durationMs = (value) => {
 function parseIcs (text, { zone, HttpError }) {
   const skipped = {}
   const skip = (reason) => { skipped[reason] = (skipped[reason] || 0) + 1 }
-  const result = { events: [], skipped, recurring: 0, zonesAssumed: 0, truncated: false }
+  const result = { events: [], skipped, repeating: 0, firstOnly: 0, unsupported: [], zonesAssumed: 0, truncated: false }
+  const unsupported = new Set()
+  const overrides = []
   if (typeof text !== 'string' || Buffer.byteLength(text) > MAX_BYTES) throw new HttpError(413, `A calendar file is at most ${MAX_BYTES / 1024 / 1024} MiB`)
   const lines = unfold(text.replace(/^\uFEFF/, ''))
   if (!lines) throw new HttpError(413, `A calendar file is at most ${MAX_LINES} lines`)
@@ -122,7 +134,7 @@ function parseIcs (text, { zone, HttpError }) {
       const kind = prop.value.trim().toUpperCase()
       stack.push(kind)
       if (stack.length > MAX_DEPTH) throw new HttpError(422, 'The calendar file nests components too deeply')
-      if (kind === 'VEVENT' && stack.length === 2 && stack[0] === 'VCALENDAR') event = { props: {} }
+      if (kind === 'VEVENT' && stack.length === 2 && stack[0] === 'VCALENDAR') event = { props: {}, exdates: [], extraRules: new Set() }
       continue
     }
     if (prop.name === 'END') {
@@ -130,28 +142,30 @@ function parseIcs (text, { zone, HttpError }) {
       if (stack.at(-1) !== kind) throw new HttpError(422, `The calendar file closes ${kind.slice(0, 20)} where ${String(stack.at(-1)).slice(0, 20)} is open`)
       stack.pop()
       if (kind === 'VEVENT' && event) {
-        if (result.events.length >= MAX_EVENTS) result.truncated = true
+        if (result.events.length + overrides.length >= MAX_EVENTS) result.truncated = true
         else finish(event)
         event = null
       }
       continue
     }
-    // Properties of the event itself, not of a component inside it (VALARM)
-    if (event && stack.length === 2 && !(prop.name in event.props)) event.props[prop.name] = prop
+    // Properties of the event itself, not of a component inside it (VALARM); EXDATE may come more than once, and
+    // a second RRULE (or an RDATE or EXRULE) is outside what this calendar repeats by
+    if (!event || stack.length !== 2) continue
+    if (prop.name === 'RDATE' || prop.name === 'EXRULE' || (prop.name === 'RRULE' && event.props.RRULE)) event.extraRules.add(prop.name)
+    if (prop.name === 'EXDATE') {
+      if (event.exdates.length < recurrence.MAX_EXDATES) event.exdates.push(prop)
+    } else if (!(prop.name in event.props)) {
+      event.props[prop.name] = prop
+    }
   }
   if (stack.length) throw new HttpError(422, 'The calendar file ends inside a component')
+  attachOverrides()
   return result
 
-  function finish ({ props, bad }) {
-    if (bad) return skip('malformed')
-    if (props.STATUS && props.STATUS.value.trim().toUpperCase() === 'CANCELLED') return skip('cancelled')
-    if (props['RECURRENCE-ID']) return skip('recurrence-override')
+  // The times of a VEVENT: { allDay, start, end, startDate, endDate, timeZone } or null with the reason skipped
+  function timesOf (props) {
     const start = readTime(props.DTSTART, zone)
-    if (!start) return skip(props.DTSTART ? 'bad-date' : 'no-start')
-    const uid = props.UID ? props.UID.value.trim().slice(0, 255) : null
-    const title = props.SUMMARY ? unescapeText(props.SUMMARY.value) : ''
-    const notes = props.DESCRIPTION ? unescapeText(props.DESCRIPTION.value) : ''
-    if (props.RRULE) result.recurring++
+    if (!start) { skip(props.DTSTART ? 'bad-date' : 'no-start'); return null }
     if (start.date) {
       // DTEND of a date is exclusive; DURATION in days
       let endDate = start.date
@@ -162,7 +176,7 @@ function parseIcs (text, { zone, HttpError }) {
         if (ms && ms >= time.DAY_MS) endDate = time.addDays(start.date, Math.ceil(ms / time.DAY_MS) - 1)
       }
       if (time.daysBetween(start.date, endDate) > 366) endDate = time.addDays(start.date, 366)
-      return result.events.push({ uid, title, notes, allDay: true, startDate: start.date, endDate, start: null, end: null, timeZone: null })
+      return { allDay: true, startDate: start.date, endDate, start: null, end: null, timeZone: null }
     }
     const own = props['X-VOID-TIMEZONE'] ? time.canonicalZone(props['X-VOID-TIMEZONE'].value.trim()) : null
     if (start.assumed && !own) result.zonesAssumed++
@@ -174,17 +188,77 @@ function parseIcs (text, { zone, HttpError }) {
       if (ms) endMs = start.ms + ms
     }
     if (endMs !== null && (endMs <= start.ms || endMs - start.ms > 366 * time.DAY_MS)) endMs = null
-    return result.events.push({
-      uid,
-      title,
-      notes,
-      allDay: false,
-      start: new Date(start.ms).toISOString(),
-      end: endMs === null ? null : new Date(endMs).toISOString(),
-      timeZone: own || start.zone || zone,
-      startDate: null,
-      endDate: null
+    return { allDay: false, start: new Date(start.ms).toISOString(), end: endMs === null ? null : new Date(endMs).toISOString(), timeZone: own || start.zone || zone, startDate: null, endDate: null }
+  }
+
+  function finish ({ props, bad, exdates, extraRules }) {
+    if (bad) return skip('malformed')
+    const uid = props.UID ? props.UID.value.trim().slice(0, 255) : null
+    const cancelled = props.STATUS && props.STATUS.value.trim().toUpperCase() === 'CANCELLED'
+    const title = props.SUMMARY ? unescapeText(props.SUMMARY.value) : ''
+    const notes = props.DESCRIPTION ? unescapeText(props.DESCRIPTION.value) : ''
+    if (props['RECURRENCE-ID']) {
+      // A changed (or cancelled) occurrence of a series: attached to it once the whole file is read
+      if (!uid || props['RECURRENCE-ID'].params.RANGE) return skip('recurrence-override')
+      const times = cancelled ? {} : timesOf(props)
+      if (!times) return
+      return overrides.push({ uid, recurrenceId: props['RECURRENCE-ID'], cancelled, title, notes, ...times })
+    }
+    if (cancelled) return skip('cancelled')
+    const times = timesOf(props)
+    if (!times) return
+    const event = { uid, title, notes, ...times, repeat: null, exdates: [], overrides: {} }
+    if (props.RRULE) {
+      const parsed = recurrence.parseRuleText(props.RRULE.value)
+      const until = parsed.untilValue ? untilDay(parsed.untilValue, event) : null
+      const parts = [...parsed.unsupported, ...extraRules, ...(until === undefined ? ['UNTIL'] : [])]
+      if (parts.length) {
+        result.firstOnly++
+        for (const part of parts) unsupported.add(part)
+      } else {
+        event.repeat = { ...parsed.rule, until }
+        event.exdates = [...new Set(exdates.flatMap(p => occurrenceKeys(p, event)))].sort()
+        result.repeating++
+      }
+    }
+    return result.events.push(event)
+  }
+
+  // The occurrence dates a property names (EXDATE, RECURRENCE-ID: a comma-separated list of dates or times), each the
+  // day the series' occurrence starts on (in the series' own zone for a timed one)
+  function occurrenceKeys (prop, series) {
+    return prop.value.split(',').slice(0, recurrence.MAX_EXDATES).flatMap(value => {
+      const t = readTime({ value, params: prop.params }, series.allDay ? zone : series.timeZone)
+      if (!t) return []
+      if (t.date) return [t.date]
+      return [time.dateIn(t.ms, series.allDay ? zone : series.timeZone)]
     })
+  }
+
+  // A rule's UNTIL as the last day an occurrence starts on (undefined when it is not a real date)
+  function untilDay (value, series) {
+    const t = readTime({ value, params: {} }, series.allDay ? zone : series.timeZone)
+    if (!t) return undefined
+    if (t.date) return t.date
+    if (series.allDay) return time.dateIn(t.ms, zone)
+    return recurrence.untilDayOf(t.ms, { zone: series.timeZone, wall: recurrence.shapeOf(series).wall })
+  }
+
+  function attachOverrides () {
+    const byUid = new Map(result.events.filter(e => e.uid && e.repeat).map(e => [e.uid, e]))
+    for (const o of overrides) {
+      const series = byUid.get(o.uid)
+      const [key] = series ? occurrenceKeys(o.recurrenceId, series) : []
+      if (!key) { skip('recurrence-override'); continue }
+      if (o.cancelled) {
+        if (!series.exdates.includes(key)) series.exdates = [...series.exdates, key].sort()
+        continue
+      }
+      if (Object.keys(series.overrides).length >= recurrence.MAX_OVERRIDES) { skip('recurrence-override'); continue }
+      const { uid, recurrenceId, cancelled, ...changed } = o
+      series.overrides[key] = changed
+    }
+    result.unsupported = [...unsupported].sort().slice(0, 10)
   }
 }
 
@@ -207,24 +281,69 @@ function fold (line) {
   return out.join('\r\n ')
 }
 
-const utcStamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')
 const dateStamp = (date) => date.replace(/-/g, '')
 
-/** A calendar file with every event */
-function toIcs (events) {
+// A wall-clock time on a day: 'YYYY-MM-DD' and { hour, minute, second } as 20261216T090000
+const wallStamp = (date, wall) => `${dateStamp(date)}T${pad(wall.hour)}${pad(wall.minute)}${pad(wall.second)}`
+
+// The times of an event or a changed occurrence: timed in UTC with the zone it was entered in, all-day as dates
+const timeLines = (e) => (e.allDay
+  ? [`DTSTART;VALUE=DATE:${dateStamp(e.startDate)}`, `DTEND;VALUE=DATE:${dateStamp(time.addDays(e.endDate, 1))}`]
+  : [`DTSTART:${utcStamp(Date.parse(e.start))}`, ...(e.end ? [`DTEND:${utcStamp(Date.parse(e.end))}`] : []), `X-VOID-TIMEZONE:${e.timeZone}`])
+
+// A repeating event: a timed one in its own zone (so its wall-clock time holds across daylight-saving changes), its
+// rule, and its skipped dates
+function seriesLines (e) {
+  const shape = recurrence.shapeOf(e)
+  if (e.allDay) {
+    return [
+      ...timeLines(e),
+      `RRULE:${recurrence.ruleText(e.repeat, dateStamp)}`,
+      ...(e.exdates?.length ? [`EXDATE;VALUE=DATE:${e.exdates.map(dateStamp).join(',')}`] : [])
+    ]
+  }
+  const tz = `TZID=${e.timeZone}`
+  const local = (ms) => { const p = time.partsAt(ms, e.timeZone); return wallStamp(time.dateString(p), p) }
+  return [
+    `DTSTART;${tz}:${local(Date.parse(e.start))}`,
+    ...(e.end ? [`DTEND;${tz}:${local(Date.parse(e.end))}`] : []),
+    `RRULE:${recurrence.ruleText(e.repeat, (day) => utcStamp(time.zonedToInstant({ ...time.parseDate(day), ...shape.wall }, e.timeZone)))}`,
+    ...(e.exdates?.length ? [`EXDATE;${tz}:${e.exdates.map(day => wallStamp(day, shape.wall)).join(',')}`] : [])
+  ]
+}
+
+// A changed occurrence: the series' UID, the occurrence it replaces (RECURRENCE-ID), its own times and text
+function overrideLines (e, key, o, stamp) {
+  const wall = e.allDay ? null : recurrence.shapeOf(e).wall
+  return [
+    'BEGIN:VEVENT',
+    `UID:${escapeText(e.uid)}`,
+    stamp,
+    e.allDay ? `RECURRENCE-ID;VALUE=DATE:${dateStamp(key)}` : `RECURRENCE-ID;TZID=${e.timeZone}:${wallStamp(key, wall)}`,
+    ...timeLines({ ...o, timeZone: o.timeZone || e.timeZone }),
+    `SUMMARY:${escapeText(o.title || e.title)}`,
+    ...(o.notes || e.notes ? [`DESCRIPTION:${escapeText(o.notes || e.notes)}`] : []),
+    'END:VEVENT'
+  ]
+}
+
+/** A calendar file with every event (`now` sets how many years the time zone definitions cover) */
+function toIcs (events, { now = Date.now() } = {}) {
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', `PRODID:${PRODID}`, 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH']
+  // One VTIMEZONE for each zone a repeating timed event is written in, from its earliest start
+  const zones = new Map()
+  for (const e of events.filter(x => x.repeat && !x.allDay)) {
+    const year = time.partsAt(Date.parse(e.start), e.timeZone).year
+    zones.set(e.timeZone, Math.min(zones.get(e.timeZone) ?? year, year))
+  }
+  const thisYear = new Date(now).getUTCFullYear()
+  for (const [zone, firstYear] of zones) lines.push(...vtimezone(zone, { firstYear, lastYear: Math.max(thisYear, firstYear) + 1 }))
   for (const e of events) {
-    lines.push('BEGIN:VEVENT', `UID:${escapeText(e.uid)}`, `DTSTAMP:${utcStamp(Date.parse(e.updatedAt || e.createdAt))}`)
-    if (e.allDay) {
-      lines.push(`DTSTART;VALUE=DATE:${dateStamp(e.startDate)}`, `DTEND;VALUE=DATE:${dateStamp(time.addDays(e.endDate, 1))}`)
-    } else {
-      lines.push(`DTSTART:${utcStamp(Date.parse(e.start))}`)
-      if (e.end) lines.push(`DTEND:${utcStamp(Date.parse(e.end))}`)
-      lines.push(`X-VOID-TIMEZONE:${e.timeZone}`)
-    }
-    lines.push(`SUMMARY:${escapeText(e.title)}`)
+    const stamp = `DTSTAMP:${utcStamp(Date.parse(e.updatedAt || e.createdAt))}`
+    lines.push('BEGIN:VEVENT', `UID:${escapeText(e.uid)}`, stamp, ...(e.repeat ? seriesLines(e) : timeLines(e)), `SUMMARY:${escapeText(e.title)}`)
     if (e.notes) lines.push(`DESCRIPTION:${escapeText(e.notes)}`)
     lines.push('END:VEVENT')
+    if (e.repeat) for (const [key, o] of Object.entries(e.overrides || {})) lines.push(...overrideLines(e, key, o, stamp))
   }
   lines.push('END:VCALENDAR')
   return lines.map(fold).join('\r\n') + '\r\n'
