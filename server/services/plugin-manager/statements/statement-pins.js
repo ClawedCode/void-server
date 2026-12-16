@@ -1,8 +1,10 @@
 /**
  * Pins of the owner's own plugin statements (ADR 0033): each is added to the local IPFS node as a CID v1 raw block
  * under the CID it already has (the record CID scheme, ADR 0023), so a listing or review can be fetched by CID from
- * anywhere with no format change. When Pinata is set up on the IPFS page, each pinned statement is also pinned there
- * by its CID, never re-uploaded, with the remote pin job model records use (ADR 0016; records/record-remote-pin.js).
+ * anywhere with no format change. On Pinata a statement is pinned by its CID, never re-uploaded, with the remote pin
+ * job model records use (ADR 0016; records/record-remote-pin.js): on the owner's click per statement, as records are,
+ * and automatically only when the owner turned on "Pin my statements on Pinata automatically" (off by default;
+ * Pinata being set up for the IPFS page sends nothing by itself).
  *
  * Only the owner's own statements are pinned: signed on this server, or by a wallet on it. What peers sent is never
  * pinned here. Pinning never blocks saving: a statement is stored first, and a pin that fails is tried again by a
@@ -12,7 +14,9 @@
  * getStatementPins() wires the real ones.
  */
 const { HttpError } = require('../../../lib/http-error');
-const { cidDigest, isRecordCid } = require('../../federation/records/record-format');
+const { readJson, updateJson } = require('../../../lib/atomic-json');
+const { dataPath } = require('../../../utils/data-dir');
+const { cidDigest, cidOf, isRecordCid } = require('../../federation/records/record-format');
 const { OWN } = require('./statement-store');
 
 // The pin registry source and type of every statement this server pins
@@ -39,8 +43,18 @@ const ownStatementLookup = (store, holds) => async (cid) => {
   return entry && isOwnEntry(entry, holds) ? { kind: entry.statement.kind, source: 'own' } : null;
 };
 
-function createStatementPins({ store, wallet, ipfs, remote = null, features, log = console.log }) {
+// The owner's settings: { autoRemote } (off by default)
+const DEFAULT_SETTINGS = Object.freeze({ autoRemote: false });
+
+function createStatementPins({ store, wallet, ipfs, remote = null, features, settingsFile = dataPath('federation', 'plugin-statement-pins.json'), log = console.log }) {
   const isOwn = (entry) => isOwnEntry(entry, wallet.holds);
+
+  const settings = async () => ({ ...DEFAULT_SETTINGS, ...(await readJson(settingsFile, {})) });
+  /** Change the settings: { autoRemote: boolean }. Resolves the settings saved. */
+  const updateSettings = async (body = {}) => {
+    if (typeof body?.autoRemote !== 'boolean') throw new HttpError(400, 'autoRemote must be true or false');
+    return updateJson(settingsFile, {}, (current) => ({ ...DEFAULT_SETTINGS, ...current, autoRemote: body.autoRemote }));
+  };
   const ownEntries = async () => (await store.list()).filter(isOwn);
 
   // Every pin runs one at a time, so a save and the scheduled run never add the same statement twice at once
@@ -55,6 +69,8 @@ function createStatementPins({ store, wallet, ipfs, remote = null, features, log
   const pinLocal = async (cid) => {
     const bytes = await store.bytesOf(cid);
     if (!bytes) throw new Error('its file could not be read');
+    // Only the exact bytes the CID names go to the node
+    if (cidOf(bytes) !== cid) throw new Error('its file does not match its CID');
     const reported = await ipfs.addBlock(bytes, cid, { timeout: ADD_TIMEOUT_MS });
     if (reported !== cid) {
       // Not the statement: the block the node took is removed again (not an own statement, so the guard allows it)
@@ -64,21 +80,18 @@ function createStatementPins({ store, wallet, ipfs, remote = null, features, log
     await ipfs.notePin(cid, bytes.length);
   };
 
-  // Ask Pinata to pin an own statement by its CID, when Pinata is set up, its key is not known to be refused and no
-  // job for it exists (a failed job waits for the owner's Try again). Resolves the job, or null when nothing was asked
-  const pinRemote = async (cid, status) => {
-    if (!remote || !status?.configured || status.capability?.supported === false) return null;
+  // Ask Pinata on its own to pin an own statement by its CID: only when the owner turned automatic remote pins on,
+  // Pinata is set up, its key is not known to be refused (or rejected) and no job for it exists (a failed job waits
+  // for the owner's Try again). Resolves the job, or null when nothing was asked
+  const pinRemote = async (cid, status, auto) => {
+    if (!auto || !remote || !status?.configured || status.capability?.supported === false) return null;
     if (status.jobs.some((job) => job.cid === cid)) return null;
     return (await remote.pin(cid)).job;
   };
 
   const remoteStatus = () => (remote ? remote.status() : Promise.resolve(null));
 
-  /**
-   * Pin a statement just saved: locally, then on Pinata when it is set up. Never rejects. Resolves
-   * { local: 'pinned' | 'failed' | 'off' | 'not-own', remote: job state or null, error }.
-   */
-  const pinSaved = (cid) => serial(async () => {
+  const pinSavedOnce = async (cid) => {
     if (!features.isEnabled('ipfs')) return { local: 'off', remote: null, error: null };
     const entry = await store.get(cid);
     if (!entry || !isOwn(entry)) return { local: 'not-own', remote: null, error: null };
@@ -88,11 +101,21 @@ function createStatementPins({ store, wallet, ipfs, remote = null, features, log
       return { local: 'failed', remote: null, error: local };
     }
     log(`📌 Pinned plugin statement ${cid} on IPFS`);
-    const job = await remoteStatus().then((status) => pinRemote(cid, status)).catch((err) => {
+    const job = await Promise.all([remoteStatus(), settings()]).then(([status, { autoRemote }]) => pinRemote(cid, status, autoRemote)).catch((err) => {
       log(`⚠️ Plugin statement ${cid} was not pinned on Pinata: ${errorText(err)}`);
       return null;
     });
     return { local: 'pinned', remote: job?.state ?? null, error: null };
+  };
+
+  /**
+   * Pin a statement just saved: locally, then on Pinata when automatic remote pins are on. Never rejects: anything
+   * that throws (the store, the wallet, the node) is answered as a failed pin. Resolves
+   * { local: 'pinned' | 'failed' | 'off' | 'not-own', remote: job state or null, error }.
+   */
+  const pinSaved = (cid) => serial(() => pinSavedOnce(cid)).catch((err) => {
+    log(`⚠️ Plugin statement ${cid} is saved but not pinned on IPFS yet (${errorText(err)}); it is tried again later`);
+    return { local: 'failed', remote: null, error: errorText(err) };
   });
 
   // The CIDs of statements this server pinned, from the pin registry
@@ -125,10 +148,11 @@ function createStatementPins({ store, wallet, ipfs, remote = null, features, log
     if (count) log(`📌 Pinned ${count} plugin statement(s) on IPFS`);
 
     let asked = 0;
-    const status = await remoteStatus().catch(() => null);
+    const { autoRemote } = await settings();
+    const status = autoRemote ? await remoteStatus().catch(() => null) : null;
     for (const { cid } of own) {
-      if (signal?.aborted || asked >= MAX_REMOTE_PER_RUN || !pinned.has(cid)) continue;
-      const job = await pinRemote(cid, status).catch((err) => {
+      if (!autoRemote || signal?.aborted || asked >= MAX_REMOTE_PER_RUN || !pinned.has(cid)) continue;
+      const job = await pinRemote(cid, status, autoRemote).catch((err) => {
         log(`⚠️ Plugin statement ${cid} was not pinned on Pinata: ${errorText(err)}`);
         return false;
       });
@@ -150,12 +174,16 @@ function createStatementPins({ store, wallet, ipfs, remote = null, features, log
     return (await ownEntries()).some((e) => cidDigest(e.cid) === digest);
   };
 
-  /** What the directory shows: whether IPFS is on, which own statements are pinned, and Pinata's remote pins. */
+  /**
+   * What the directory shows: whether IPFS is on, which own statements are pinned, Pinata's remote pins and whether
+   * statements go to Pinata automatically.
+   */
   const state = async () => {
     const ipfsOn = features.isEnabled('ipfs');
     const pinned = ipfsOn ? await pinnedCids().catch(() => new Set()) : new Set();
     const status = await remoteStatus().catch(() => null);
-    return { ipfs: ipfsOn, pinned, remote: status };
+    const { autoRemote } = await settings().catch(() => DEFAULT_SETTINGS);
+    return { ipfs: ipfsOn, pinned, remote: status, autoRemote };
   };
 
   let jobId = null;
@@ -188,16 +216,20 @@ function createStatementPins({ store, wallet, ipfs, remote = null, features, log
   const remotePin = (cid) => requireRemote().pin(cid);
   const checkRemotePin = (cid) => requireRemote().checkNow(cid);
 
-  return { pinSaved, pinMissing, afterRestore, isOwnCid, state, remotePin, checkRemotePin, start, stop };
+  return { pinSaved, pinMissing, afterRestore, isOwnCid, isOwn, state, settings, updateSettings, remotePin, checkRemotePin, start, stop };
 }
 
 // Resolves what `promise` resolves, or `fallback` once `ms` have passed (the promise carries on)
 const within = (promise, ms, fallback) => new Promise((resolve) => {
   const timer = setTimeout(() => resolve(fallback), ms);
   timer.unref?.();
+  // A rejection answers the fallback too, so nothing waiting here is left with an unhandled rejection
   promise.then((value) => {
     clearTimeout(timer);
     resolve(value);
+  }, () => {
+    clearTimeout(timer);
+    resolve(fallback);
   });
 });
 
@@ -217,6 +249,7 @@ const STATEMENT_REMOTE_SUBJECT = Object.freeze({
   failedTitle: 'Remote pin of a plugin statement failed',
   pinnedBody: (cid) => `Pinata now holds your plugin statement ${cid} under the same CID.`,
   failedBody: (job) => `Plugin statement ${job.cid}: ${job.error}`,
+  rememberRejectedKey: true,
   notifySource: 'core:plugins',
   dedupPrefix: 'plugin-statement-remote-pin-',
   link: '/plugins',
@@ -278,6 +311,7 @@ const stop = () => shared?.stop();
 module.exports = {
   createStatementPins,
   getStatementPins,
+  isOwnEntry,
   ownStatementLookup,
   stop,
   within,

@@ -19,7 +19,7 @@ const { buildStatement } = require('../../server/services/plugin-manager/stateme
 const { createStatementStore, getStatementStore, OWN } = require('../../server/services/plugin-manager/statements/statement-store')
 const { createPluginDirectory } = require('../../server/services/plugin-manager/statements/plugin-directory')
 const { createStatementPins, ownStatementLookup, within, STATEMENT_REMOTE_SUBJECT, STATEMENT_PIN_SOURCE, STATEMENT_UNPIN_REFUSAL, STATEMENT_REUPLOAD_REFUSAL } = require('../../server/services/plugin-manager/statements/statement-pins')
-const { createRemotePins } = require('../../server/services/federation/records/record-remote-pin')
+const { createRemotePins, KEY_REJECTED } = require('../../server/services/federation/records/record-remote-pin')
 const { cidDigest } = require('../../server/services/federation/records/record-format')
 
 test.after(() => fs.rmSync(dataDir, { recursive: true, force: true }))
@@ -55,20 +55,24 @@ const fakeIpfs = () => {
 }
 
 // A fake Pinata pin-by-CID client: accepts or refuses every submit, and answers checks from `pinned`
+// `accept`: true, or the HTTP status both APIs refuse with (403: the plan, 401: the JWT)
 const fakePinata = (accept = true) => {
   const pinata = { submits: [], pinned: new Set() }
   pinata.submit = async (cid, options) => {
     pinata.submits.push({ cid, name: options.name, keyvalues: options.keyvalues })
-    return accept ? { accepted: true, api: 'v3', remoteId: 'job-1', remoteStatus: 'prechecking' } : { accepted: false, refusals: [{ api: 'v3', status: 403 }, { api: 'legacy', status: 403 }] }
+    const status = accept === true ? null : accept || 403
+    return status === null ? { accepted: true, api: 'v3', remoteId: 'job-1', remoteStatus: 'prechecking' } : { accepted: false, refusals: [{ api: 'v3', status }, { api: 'legacy', status }] }
   }
   pinata.check = async (cid) => (pinata.pinned.has(cid) ? { state: 'pinned', remoteStatus: 'pinned', error: null } : { state: null, remoteStatus: null, error: null })
   return pinata
 }
 
-const setup = (t, { pinata = null, configured = true, ipfsOn = true } = {}) => {
+const setup = (t, { pinata = null, configured = true, ipfsOn = true, autoRemote = false, storeOverrides = {} } = {}) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'statement-pins-'))
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
-  const store = createStatementStore({ dir: path.join(dir, 'statements'), now: tick })
+  const store = Object.assign(createStatementStore({ dir: path.join(dir, 'statements'), now: tick }), storeOverrides)
+  const settingsFile = path.join(dir, 'pin-settings.json')
+  if (autoRemote) fs.writeFileSync(settingsFile, JSON.stringify({ autoRemote: true }))
   const holds = (a) => a === me.author
   const ipfs = fakeIpfs()
   const notifications = []
@@ -86,7 +90,7 @@ const setup = (t, { pinata = null, configured = true, ipfsOn = true } = {}) => {
     now: tick
   })
   const logs = []
-  const pins = createStatementPins({ store, wallet: { holds }, ipfs, remote, features, log: (line) => logs.push(line) })
+  const pins = createStatementPins({ store, wallet: { holds }, ipfs, remote, features, settingsFile, log: (line) => logs.push(line) })
   const directory = createPluginDirectory({
     store,
     wallet: { author: () => me.author, holds, sign: (author, m) => me.sign(m) },
@@ -114,7 +118,7 @@ test('a statement the owner signs is pinned on the IPFS node under its own CID',
   assert.deepEqual(ipfs.registry.map((p) => p.cid), [saved.cid])
   const view = await directory.view()
   assert.equal(view.own[0].pinned, true)
-  assert.deepEqual(view.pins, { available: true, ipfs: true, remote: null })
+  assert.deepEqual(view.pins, { available: true, ipfs: true, remote: null, autoRemote: false })
 })
 
 test('a pin that fails never blocks saving, and the scheduled run pins it later', async (t) => {
@@ -212,9 +216,9 @@ test('after a restore every own statement is added to the node again', async (t)
   assert.deepEqual(ipfs.added, [saved.cid, saved.cid])
 })
 
-test('with Pinata set up, a pinned statement is pinned there by its CID and followed like a record', async (t) => {
+test('with automatic remote pins on, a pinned statement is pinned on Pinata by its CID and followed like a record', async (t) => {
   const pinata = fakePinata()
-  const { directory, remote, notifications } = setup(t, { pinata })
+  const { directory, remote, notifications } = setup(t, { pinata, autoRemote: true })
   const saved = await review(directory)
   assert.deepEqual(saved.pin, { local: 'pinned', remote: 'queued', error: null })
   assert.deepEqual(pinata.submits, [{ cid: saved.cid, name: `void-plugin-statement-${saved.cid}`, keyvalues: { source: 'void-server', kind: 'review' } }])
@@ -235,9 +239,9 @@ test('with Pinata set up, a pinned statement is pinned there by its CID and foll
   assert.equal((await remote.status()).jobs.length, 1)
 })
 
-test('Pinata set up later: the scheduled run asks for statements already pinned on the node', async (t) => {
+test('Pinata set up later: with automatic remote pins on, the scheduled run asks for statements already pinned', async (t) => {
   const pinata = fakePinata()
-  const { directory, pins, pinataState } = setup(t, { pinata, configured: false })
+  const { directory, pins, pinataState } = setup(t, { pinata, configured: false, autoRemote: true })
   const saved = await review(directory)
   assert.deepEqual(saved.pin, { local: 'pinned', remote: null, error: null })
   assert.deepEqual(pinata.submits, [])
@@ -253,8 +257,8 @@ test('Pinata set up later: the scheduled run asks for statements already pinned 
 })
 
 test('a key Pinata refuses is not asked again on every save; the owner can try again', async (t) => {
-  const pinata = fakePinata(false)
-  const { directory, pins, logs } = setup(t, { pinata })
+  const pinata = fakePinata(403)
+  const { directory, pins, logs } = setup(t, { pinata, autoRemote: true })
   const first = await review(directory)
   assert.equal(first.pin.local, 'pinned')
   assert.equal(first.pin.remote, null)
@@ -265,6 +269,73 @@ test('a key Pinata refuses is not asked again on every save; the owner can try a
   assert.equal(pinata.submits.length, 1, 'a known refusal is not asked again automatically')
   await assert.rejects(directory.remotePin(first.cid), (err) => err.status === 409 && err.message === STATEMENT_REMOTE_SUBJECT.unsupported)
   assert.equal(pinata.submits.length, 2)
+})
+
+test('Pinata set up sends nothing by itself: remote pins are the owner\'s click until automatic pins are turned on', async (t) => {
+  const pinata = fakePinata()
+  const { directory, pins } = setup(t, { pinata })
+  const saved = await review(directory)
+  assert.deepEqual(saved.pin, { local: 'pinned', remote: null, error: null })
+  assert.equal((await pins.pinMissing()).remote, 0)
+  assert.deepEqual(pinata.submits, [], 'no Pinata request after enabling Pinata alone')
+  const view = await directory.view()
+  assert.equal(view.pins.autoRemote, false)
+  assert.equal(view.pins.remote.configured, true)
+
+  // The owner's click per statement, as with records
+  const asked = await directory.remotePin(saved.cid)
+  assert.equal(asked.reused, false)
+  assert.deepEqual(pinata.submits.map((s) => s.cid), [saved.cid])
+
+  // Turned on: the next statement and the scheduled run ask on their own
+  assert.deepEqual(await directory.pinSettings({ autoRemote: true }), { autoRemote: true })
+  const next = await review(directory, 2)
+  assert.equal(next.pin.remote, 'queued')
+  assert.deepEqual(pinata.submits.map((s) => s.cid), [saved.cid, next.cid])
+  await assert.rejects(directory.pinSettings({}), (err) => err.status === 400)
+})
+
+test('a JWT Pinata rejects (401) is kept as this key\'s answer, so automatic pins stop until Try again', async (t) => {
+  const pinata = fakePinata(401)
+  const { directory, pins, remote } = setup(t, { pinata, autoRemote: true })
+  const first = await review(directory)
+  assert.equal(first.pin.remote, null)
+  assert.equal(pinata.submits.length, 1)
+  const { capability } = await remote.status()
+  assert.equal(capability.supported, false)
+  assert.equal(capability.reason, KEY_REJECTED)
+  await review(directory, 2)
+  await pins.pinMissing()
+  assert.equal(pinata.submits.length, 1, 'a rejected key is not asked again automatically')
+  await assert.rejects(directory.remotePin(first.cid), (err) => err.status === 409 && err.message === KEY_REJECTED)
+  assert.equal(pinata.submits.length, 2)
+})
+
+test('a store that throws while pinning answers a failed pin: saving still succeeds, nothing rejects', async (t) => {
+  const { directory, store, pins } = setup(t, { storeOverrides: { get: async () => { throw new Error('disk gone') } } })
+  const saved = await review(directory)
+  assert.deepEqual(saved.pin, { local: 'failed', remote: null, error: 'disk gone' })
+  assert.ok((await store.list()).some((e) => e.cid === saved.cid))
+  // The queue goes on after it
+  assert.equal((await pins.pinMissing()).pinned, 1)
+  assert.equal(await within(Promise.reject(new Error('x')), 1000, 'fallback'), 'fallback')
+})
+
+test('only the exact bytes a statement\'s CID names are added to the node', async (t) => {
+  const { directory, ipfs } = setup(t, { storeOverrides: { bytesOf: async () => Buffer.from('not the statement') } })
+  const saved = await review(directory)
+  assert.equal(saved.pin.local, 'failed')
+  assert.match(saved.pin.error, /does not match its CID/)
+  assert.deepEqual(ipfs.added, [])
+})
+
+test('your statements use the pinning rule: one signed here by a since-removed wallet still shows', async (t) => {
+  const { directory, store } = setup(t)
+  const former = keyOf(11)
+  const old = reviewBy(former, 3)
+  await store.put(old.bytes, OWN)
+  const view = await directory.view()
+  assert.deepEqual(view.own.map((s) => s.cid), [old.cid])
 })
 
 test('within answers the fallback when the work takes longer, and the work carries on', async () => {
@@ -320,7 +391,7 @@ test('the owner routes pin now, ask Pinata and check a statement, and answer wha
   loadOrCreateKey(fs.mkdtempSync(path.join(dataDir, 'owner-')))
 
   const pinata = fakePinata()
-  const { directory, ipfs, pinataState } = setup(t, { pinata, configured: false })
+  const { directory, ipfs, pinataState, pins } = setup(t, { pinata, configured: false })
   const app = express()
   app.use(express.json())
   app.use(ownerGate)
@@ -328,9 +399,9 @@ test('the owner routes pin now, ask Pinata and check a statement, and answer wha
   app.use(errorHandler)
   const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)) })
   t.after(() => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve) }))
-  const call = async (route, body = {}, owner = true) => {
+  const call = async (route, body = {}, owner = true, method = 'POST') => {
     const res = await fetch(`http://127.0.0.1:${server.address().port}/api/plugins${route}`, {
-      method: 'POST',
+      method,
       headers: { 'content-type': 'application/json', ...(owner ? { authorization: `Bearer ${getKey()}` } : {}) },
       body: JSON.stringify(body)
     })
@@ -358,4 +429,11 @@ test('the owner routes pin now, ask Pinata and check a statement, and answer wha
   assert.equal(checked.status, 200)
   assert.equal(checked.body.job.cid, saved.body.cid)
   assert.equal((await call('/directory/remote-pins/not-a-cid')).status, 400)
+
+  assert.equal((await call('/directory/pins/settings', { autoRemote: true }, false, 'PUT')).status, 401)
+  assert.equal((await call('/directory/pins/settings', { autoRemote: 'yes' }, true, 'PUT')).status, 400)
+  const turnedOn = await call('/directory/pins/settings', { autoRemote: true }, true, 'PUT')
+  assert.equal(turnedOn.status, 200)
+  assert.deepEqual(turnedOn.body.settings, { autoRemote: true })
+  assert.deepEqual(await pins.settings(), { autoRemote: true })
 })

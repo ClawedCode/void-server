@@ -406,9 +406,13 @@ Remote pins of held records on Pinata by their CID ([FEDERATION.md](FEDERATION.m
 
 Deleting the file forgets the jobs and the capability answer; it does not unpin anything on Pinata.
 
+### Plugin statement pin settings (`data/federation/plugin-statement-pins.json`)
+
+`{ autoRemote }`, written atomically: whether your own plugin statements are pinned on Pinata automatically ([ADR 0033](decisions/0033-own-plugin-statements-pinned-on-ipfs.md)). Off (`false`, or no file) by default; deleting it turns it off.
+
 ### Plugin statement remote pins (`data/federation/plugin-statement-remote-pins.json`)
 
-Remote pins of your own plugin statements on Pinata by their CID ([PLUGINS.md](PLUGINS.md#pinning-your-statements), [ADR 0033](decisions/0033-own-plugin-statements-pinned-on-ipfs.md)), written atomically. The same shape as the [record remote pins](#remote-pins-datafederationrecord-remote-pinsjson): a `capability` answer for the configured key and `jobs` by CID, where `kind` is `listing`, `review` or `retract` and `source` is always `own`. Deleting it forgets the jobs (the next run asks Pinata again for every pinned statement); it does not unpin anything on Pinata. Which statements are pinned on the local node is in the IPFS pin registry (`data/ipfs/pins.json`, `type: plugin-statement`).
+Remote pins of your own plugin statements on Pinata by their CID ([PLUGINS.md](PLUGINS.md#pinning-your-statements), [ADR 0033](decisions/0033-own-plugin-statements-pinned-on-ipfs.md)), written atomically. The same shape as the [record remote pins](#remote-pins-datafederationrecord-remote-pinsjson): a `capability` answer for the configured key and `jobs` by CID, where `kind` is `listing`, `review` or `retract` and `source` is always `own`, and a JWT Pinata rejected is kept as `capability: { supported: false, rejected: true }`. Deleting it forgets the jobs (with automatic remote pins on, the next run asks Pinata again for every pinned statement); it does not unpin anything on Pinata. Which statements are pinned on the local node is in the IPFS pin registry (`data/ipfs/pins.json`, `type: plugin-statement`).
 
 ### Plugin statements (`data/federation/plugin-statements/`)
 

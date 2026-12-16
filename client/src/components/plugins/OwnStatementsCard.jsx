@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Pin } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { CopyButton } from '../ui';
+import { CopyButton, ToggleSwitch } from '../ui';
 import { apiJson } from '../../utils/api';
 import RemotePinControl from '../federation/RemotePinControl';
 import { pinataNotice } from '../federation/remotePinsView.js';
@@ -13,11 +13,13 @@ const STATEMENT_REMOTE_PINS = '/api/plugins/directory/remote-pins';
 const TAG = 'text-xs px-2 py-0.5 rounded border shrink-0';
 
 // The owner's own signed statements (listings, reviews, retractions), newest first, with where each is pinned: on
-// this IPFS node under its own CID, and on Pinata by that CID when it is set up (ADR 0033). Retracted and replaced
+// this IPFS node under its own CID, and on Pinata by that CID on the owner's Pin on Pinata, or automatically once the
+// owner turns that on here (off by default; ADR 0033). Retracted and replaced
 // statements stay listed and pinned: nothing signed is deleted. `data` is GET /api/plugins/directory; `onChanged`
 // reloads it.
 const OwnStatementsCard = ({ data, onChanged }) => {
   const [pinning, setPinning] = useState(false);
+  const [savingAuto, setSavingAuto] = useState(false);
   const own = data.own || [];
   if (own.length === 0) return null;
   const pins = data.pins || {};
@@ -33,6 +35,23 @@ const OwnStatementsCard = ({ data, onChanged }) => {
     if (result.error) toast.error(result.error);
     else if (result.failed) toast.error(`Not pinned: ${result.failed.error}`);
     else toast.success(`Pinned ${result.pinned} statement(s) on IPFS`);
+    onChanged();
+  };
+
+  const setAutoRemote = async autoRemote => {
+    setSavingAuto(true);
+    const result = await apiJson('/api/plugins/directory/pins/settings', {
+      method: 'PUT',
+      body: { autoRemote },
+    }).catch(err => ({ error: err.message }));
+    setSavingAuto(false);
+    if (result.error) toast.error(result.error);
+    else
+      toast.success(
+        autoRemote
+          ? 'Your statements are pinned on Pinata automatically'
+          : 'Your statements go to Pinata only when you ask'
+      );
     onChanged();
   };
 
@@ -59,8 +78,17 @@ const OwnStatementsCard = ({ data, onChanged }) => {
         by CID, not only your peers. Retracted and replaced ones stay pinned: nothing signed is
         deleted.
         {pins.remote?.configured &&
-          ' Pinata pins each one by the same CID too; it fetches it from your node, so keep the node reachable until the pin lands.'}
+          ' Pin on Pinata pins one there by the same CID; Pinata fetches it from your node, so keep the node reachable until the pin lands.'}
       </p>
+      {pins.remote?.configured && (
+        <ToggleSwitch
+          enabled={Boolean(pins.autoRemote)}
+          onChange={setAutoRemote}
+          disabled={savingAuto}
+          label="Pin my statements on Pinata automatically"
+          testId="own-statements-auto-remote"
+        />
+      )}
       {notice && (
         <p className="text-sm text-warning" role="status" data-testid="own-statements-notice">
           {notice.text}

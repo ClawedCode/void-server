@@ -20,7 +20,8 @@
  * POST   /api/plugins/directory/retract/:cid  retract one of the owner's statements (201), body { note? }
  * POST   /api/plugins/directory/refresh  pull listings and reviews from verified and trusted peers now
  * POST   /api/plugins/directory/install  install from a listing the owner confirmed (or update one installed from a listing), body { cid, confirm: { name, sha256, capabilities } }
- * POST   /api/plugins/directory/pins     pin every own statement not pinned yet on the IPFS node now (and ask Pinata, when it is set up)
+ * POST   /api/plugins/directory/pins     pin every own statement not pinned yet on the IPFS node now (and ask Pinata, when automatic remote pins are on)
+ * PUT    /api/plugins/directory/pins/settings  turn automatic Pinata pins of own statements on or off, body { autoRemote }
  * POST   /api/plugins/directory/remote-pins/:cid  ask Pinata to pin an own statement by its CID (202; 200 when a job for it is active or pinned)
  * POST   /api/plugins/directory/remote-pins/:cid/check  ask Pinata now how an own statement's remote pin is doing
  *
@@ -182,6 +183,12 @@ const createPluginRoutes = ({ pluginManager, versionService, scheduler, getPlugi
     const result = await getDirectory().pinNow();
     audit.record(req, 'plugin.statement.pin', 'plugin-statements', { pinned: result.pinned, remote: result.remote });
     res.json({ success: true, ...result });
+  });
+
+  router.put('/directory/pins/settings', requireOwner, async (req, res) => {
+    const settings = await getDirectory().pinSettings(req.body);
+    audit.record(req, 'plugin.statement.pin-settings', 'plugin-statements', settings);
+    res.json({ success: true, settings });
   });
 
   router.post('/directory/remote-pins/:cid', requireOwner, async (req, res) => {

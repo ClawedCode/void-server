@@ -59,6 +59,8 @@ const RECORD_SUBJECT = Object.freeze({
   notifySource: 'core:records',
   dedupPrefix: 'record-remote-pin-',
   link: '/federation?tab=records',
+  // A 401 from every API is not saved for records: the owner asks per record anyway
+  rememberRejectedKey: false,
   jobId: JOB_ID,
   jobName: 'Check remote pins of records',
   feature: 'federation'
@@ -121,7 +123,7 @@ const createRemotePins = ({ store, lookup, subject = RECORD_SUBJECT, pinataConfi
       configured: Boolean(config),
       reason: config ? null : subject.notConfigured,
       capability: capability
-        ? { supported: capability.supported, api: capability.api, reason: capability.supported ? null : subject.unsupported, checkedAt: capability.checkedAt }
+        ? { supported: capability.supported, api: capability.api, reason: capability.supported ? null : capability.rejected ? KEY_REJECTED : subject.unsupported, checkedAt: capability.checkedAt }
         : { supported: null, api: null, reason: null, checkedAt: null },
       jobs
     }
@@ -172,9 +174,16 @@ const createRemotePins = ({ store, lookup, subject = RECORD_SUBJECT, pinataConfi
     const at = iso(now())
     const key = keyOf(config.jwt)
 
-    // A 401 from every API is a bad key, not a plan answer: nothing is saved, so a new key is asked afresh
+    // A 401 from every API is a bad key, not a plan answer: for records nothing is saved. A subject that pins on its
+    // own (rememberRejectedKey) keeps it as this key's answer, so it is not asked again until Try again; a new key
+    // starts unknown either way
     if (!result.accepted && result.refusals.every((r) => r.status === 401)) {
       console.log(`☁️ Pinata refused the JWT while pinning ${cid} (401)`)
+      if (subject.rememberRejectedKey) {
+        await update((s) => {
+          s.capability = { key, supported: false, rejected: true, api: null, checkedAt: at, refusals: result.refusals }
+        })
+      }
       throw new HttpError(409, KEY_REJECTED)
     }
     if (!result.accepted) {
