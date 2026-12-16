@@ -1,6 +1,6 @@
 {
   "name": "void-plugin-knowledge",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Wikipedia articles and web pages as reference memories for void-server",
   "main": "server/index.js",
   "private": true,

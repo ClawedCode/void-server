@@ -5,14 +5,17 @@
 //   GET   /sources/:id          one source with every revision (passage lists included)
 //   POST  /sources              { input, lang? } add a Wikipedia article or a page; fetches it once, now
 //   POST  /sources/:id/refresh  fetch again; a changed source gains a revision, nothing is overwritten
-//   PATCH /sources/:id          { archived } stop or resume offering a source to chat (its memories stay)
+//   PATCH /sources/:id          { archived?, refreshEvery? } stop or resume offering a source to chat (its memories
+//                               stay); check it daily, weekly or monthly, or not (null) (scheduled.js)
 //   DELETE /sources/:id         delete a source and the memories of all its revisions
 //   GET   /search?q=            what chat would be sent for q, and for each matching passage whether it was sent
 //
-// Adding, refreshing, archiving and deleting are audited (plugin.knowledge.source.add|refresh|archive|delete) with
-// the source id, kind, host and counts, never titles or text. Nothing here fetches on its own: only the owner's add and refresh do.
+// Adding, refreshing, archiving, scheduling and deleting are audited (plugin.knowledge.source.add|refresh|archive|
+// schedule|delete) with the source id, kind, host and counts, never titles or text. Nothing here fetches on its own:
+// only the owner's add and refresh do, and the scheduled refresh of a source the owner set an interval on.
 const ADDS_PER_MINUTE = 20
 const SEARCHES_PER_MINUTE = 60
+const { EVERY, JOB } = require('./scheduled')
 
 const summary = (source) => {
   const { revisions, ...rest } = source
@@ -37,7 +40,16 @@ const detail = (source) => ({
 
 const hostOf = (url) => (URL.canParse(url) ? new URL(url).hostname : '')
 
-function createRouter ({ express, store, ingest, context, memoryScope, web, lib, audit, requireOwner }) {
+// The scheduler job's state as the page needs it (the owner can pause it under Settings › Jobs)
+const jobOf = (status) => status && {
+  enabled: status.enabled,
+  running: status.running,
+  nextRun: status.nextRun,
+  lastRun: status.lastRun,
+  lastResult: status.lastResult
+}
+
+function createRouter ({ express, store, ingest, scheduled, schedule, context, memoryScope, web, lib, audit, requireOwner }) {
   const { assertSafeId, rateLimit, HttpError } = lib
   const router = express.Router()
   router.use(requireOwner)
@@ -73,7 +85,9 @@ function createRouter ({ express, store, ingest, context, memoryScope, web, lib,
     graph: await memoryScope.available(),
     scope: memoryScope.scope,
     sources: (await store.list()).length,
-    userAgent: web.userAgent
+    userAgent: web.userAgent,
+    refreshIntervals: EVERY,
+    refreshJob: jobOf(schedule.get(JOB.id))
   }))
 
   router.get('/sources', async (req, res) => res.json({ success: true, sources: (await store.list()).map(summary) }))
@@ -90,17 +104,28 @@ function createRouter ({ express, store, ingest, context, memoryScope, web, lib,
 
   router.post('/sources/:id/refresh', changeLimit, async (req, res) => {
     const { id } = await sourceOf(req.params.id)
-    const { source, changed } = await ingest.refresh(id)
-    audit(req, 'source.refresh', id, { kind: source.kind, changed, revision: source.revisions.length, ...(changed && source.revisions.at(-1).changes) })
+    const { source, changed } = await scheduled.refresh(id, { req })
     res.json({ success: true, changed, source: summary(source) })
   })
 
   router.patch('/sources/:id', async (req, res) => {
     const { id } = await sourceOf(req.params.id)
-    const { archived } = req.body || {}
-    if (typeof archived !== 'boolean') throw new HttpError(400, 'archived must be true or false')
-    const source = await store.setArchived(id, archived)
-    audit(req, 'source.archive', id, { archived })
+    const body = req.body || {}
+    const { archived, refreshEvery } = body
+    const hasArchived = Object.hasOwn(body, 'archived')
+    const hasEvery = Object.hasOwn(body, 'refreshEvery')
+    if (!hasArchived && !hasEvery) throw new HttpError(400, 'Send archived or refreshEvery')
+    if (hasArchived && typeof archived !== 'boolean') throw new HttpError(400, 'archived must be true or false')
+    let source = null
+    // The schedule first: setEvery refuses an interval it does not offer before anything is written
+    if (hasEvery) {
+      source = await scheduled.setEvery(id, refreshEvery)
+      audit(req, 'source.schedule', id, { every: refreshEvery })
+    }
+    if (hasArchived) {
+      source = await store.setArchived(id, archived)
+      audit(req, 'source.archive', id, { archived })
+    }
     res.json({ success: true, source: summary(source) })
   })
 

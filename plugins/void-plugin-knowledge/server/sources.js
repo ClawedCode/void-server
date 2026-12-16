@@ -120,6 +120,20 @@ async function fetchWikipedia (source, { web, HttpError }) {
   }
 }
 
+/**
+ * The id of a Wikipedia article's current revision, without its text: the REST API's /bare answer (a few hundred
+ * bytes), so a refresh of an article that has not changed never downloads it.
+ */
+async function fetchWikipediaLatest (source, { web, HttpError }) {
+  const api = `https://${source.lang}.wikipedia.org/w/rest.php/v1/page/${encodeURIComponent(source.key)}/bare`
+  const res = await web.fetch(api, { ...FETCH, maxBytes: 64 * 1024, accept: 'application/json', redirectHosts: ['*.wikipedia.org'] })
+  if (res.status === 404) fail(HttpError, 404, `Wikipedia (${source.lang}) has no article named "${source.title}"`)
+  if (!res.ok) fail(HttpError, 502, `Wikipedia answered HTTP ${res.status}`)
+  const revisionId = Number(parseJson(res.text)?.latest?.id)
+  if (!Number.isSafeInteger(revisionId) || revisionId <= 0) fail(HttpError, 502, 'Wikipedia answered with something that is not an article')
+  return revisionId
+}
+
 /** Fetch a page (HTML, plain text or Markdown). */
 async function fetchPage (source, { web, HttpError }) {
   // Redirects stay on the host the owner named (or its www. twin): a page that moves to another site is added by
@@ -164,4 +178,4 @@ async function fetchPage (source, { web, HttpError }) {
 
 const fetchSource = (source, deps) => (source.kind === 'wikipedia' ? fetchWikipedia(source, deps) : fetchPage(source, deps))
 
-module.exports = { parseSourceInput, fetchSource, fetchWikipedia, fetchPage, textToBlocks, wikiUrl }
+module.exports = { parseSourceInput, fetchSource, fetchWikipedia, fetchWikipediaLatest, fetchPage, textToBlocks, wikiUrl }
