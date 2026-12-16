@@ -110,6 +110,9 @@ const dayLabel = (date) => {
   return `${WEEKDAYS[weekday]} ${f.day} ${MONTHS[f.month - 1]} ${f.year}`
 }
 
+/** An instant as an iCalendar UTC time: 20261216T130000Z */
+const utcStamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')
+
 /** "Wed 16 Dec 2026, 14:00" for instant `ms` in `tz` */
 const momentLabel = (ms, tz) => `${dayLabel(dateIn(ms, tz))}, ${timeString(partsAt(ms, tz))}`
 
@@ -128,5 +131,7 @@ module.exports = {
   daysBetween,
   dateIn,
   dayLabel,
-  momentLabel
+  momentLabel,
+  pad,
+  utcStamp
 }

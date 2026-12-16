@@ -1,5 +1,5 @@
-// The Calendar page's pure helpers: grouping, the import summary and the empty event form. All time zone work is
-// done by the server (labels arrive ready, in the owner's zone).
+// The Calendar page's pure helpers: grouping, the import summary, the event form and its repeat choices. All time
+// zone work and every expansion of a repeating event is done by the server (labels arrive ready, in the owner's zone).
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
@@ -21,19 +21,22 @@ export const groupByDay = events => {
 
 const SKIPPED = {
   cancelled: 'cancelled',
-  'recurrence-override': 'changed occurrences of a repeating event',
+  'recurrence-override': 'changed occurrences without a repeating event to belong to',
   'no-start': 'without a start',
   'bad-date': 'with a date that could not be read',
   malformed: 'with lines that could not be read',
 };
 
-/** "Imported 3 events · 1 already here · 1 repeating event: only its first occurrence · ..." */
+/** "Imported 3 events · 1 already here · 1 repeating · 1 repeating event: first occurrence only (BYSETPOS not read) · ..." */
 export const importSummary = s => {
   const parts = [`Imported ${plural(s.imported, 'event', 'events')}`];
   if (s.duplicates) parts.push(`${s.duplicates} already here`);
-  if (s.recurring)
+  if (s.repeating) parts.push(`${s.repeating} repeating`);
+  if (s.firstOnly)
     parts.push(
-      `${plural(s.recurring, 'repeating event', 'repeating events')}: first occurrence only`
+      `${plural(s.firstOnly, 'repeating event', 'repeating events')}: first occurrence only${
+        s.unsupported?.length ? ` (${s.unsupported.join(', ')} not read)` : ''
+      }`
     );
   if (s.zonesAssumed)
     parts.push(`${plural(s.zonesAssumed, 'time', 'times')} without a known zone read in ${s.zone}`);
@@ -45,6 +48,121 @@ export const importSummary = s => {
   return parts.join(' · ');
 };
 
+// Repeat choices. Weekday codes are iCalendar's (MO, TU, ...); the server checks every rule again.
+const CODES = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+const LONG = {
+  SU: 'Sunday',
+  MO: 'Monday',
+  TU: 'Tuesday',
+  WE: 'Wednesday',
+  TH: 'Thursday',
+  FR: 'Friday',
+  SA: 'Saturday',
+};
+const ORDINALS = ['', 'first', 'second', 'third', 'fourth', 'fifth'];
+
+/** The weekday toggles, Monday first: [code, short label] */
+export const WEEKDAY_CHOICES = [
+  ['MO', 'Mon'],
+  ['TU', 'Tue'],
+  ['WE', 'Wed'],
+  ['TH', 'Thu'],
+  ['FR', 'Fri'],
+  ['SA', 'Sat'],
+  ['SU', 'Sun'],
+];
+
+// A 'YYYY-MM-DD' date's day of the month, weekday code, which one of that weekday in the month it is, and whether it
+// is the last one; null for no date
+const dateFacts = date => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date || '');
+  if (!m) return null;
+  const [year, month, day] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return {
+    day,
+    code: CODES[new Date(Date.UTC(year, month - 1, day)).getUTCDay()],
+    nth: Math.ceil(day / 7),
+    last: day + 7 > daysInMonth,
+  };
+};
+
+/** The weekday code (MO, TU, ...) of a 'YYYY-MM-DD' date, or null */
+export const weekdayCode = date => dateFacts(date)?.code || null;
+
+/** The monthly choices a first date offers: on its day, on its nth weekday, and on the last weekday when it is one */
+export const monthlyChoices = date => {
+  const f = dateFacts(date);
+  if (!f) return [{ value: 'day', label: 'On the same day each month' }];
+  const choices = [
+    { value: 'day', label: `On day ${f.day}` },
+    { value: 'nth', label: `On the ${ORDINALS[f.nth]} ${LONG[f.code]}` },
+  ];
+  if (f.last) choices.push({ value: 'last', label: `On the last ${LONG[f.code]}` });
+  return choices;
+};
+
+const NO_REPEAT = {
+  repeat: 'none',
+  interval: '1',
+  weekdays: [],
+  monthly: 'day',
+  ends: 'never',
+  until: '',
+  count: '10',
+  custom: null,
+};
+
+/**
+ * The repeat choices for a stored rule and its first date. A rule the choices cannot show (one from a calendar file,
+ * such as "the fourth Thursday of November") is kept as it is, as 'custom', unless the owner picks another.
+ */
+export const repeatFields = (rule, date) => {
+  if (!rule) return NO_REPEAT;
+  const base = {
+    ...NO_REPEAT,
+    interval: String(rule.interval),
+    ends: rule.count ? 'count' : rule.until ? 'until' : 'never',
+    until: rule.until || '',
+    count: rule.count ? String(rule.count) : '10',
+  };
+  const custom = { ...base, repeat: 'custom', custom: rule };
+  if (
+    rule.byMonth.length ||
+    rule.byMonthDay.length ||
+    rule.wkst !== 'MO' ||
+    (rule.count && rule.until)
+  )
+    return custom;
+  const plain = rule.byDay.every(d => CODES.includes(d));
+  if (rule.freq === 'DAILY') return rule.byDay.length ? custom : { ...base, repeat: 'DAILY' };
+  if (rule.freq === 'WEEKLY')
+    return plain ? { ...base, repeat: 'WEEKLY', weekdays: rule.byDay } : custom;
+  if (rule.freq === 'YEARLY') return rule.byDay.length ? custom : { ...base, repeat: 'YEARLY' };
+  if (!rule.byDay.length) return { ...base, repeat: 'MONTHLY', monthly: 'day' };
+  const f = dateFacts(date);
+  if (f && rule.byDay.length === 1 && rule.byDay[0] === `${f.nth}${f.code}`)
+    return { ...base, repeat: 'MONTHLY', monthly: 'nth' };
+  if (f?.last && rule.byDay.length === 1 && rule.byDay[0] === `-1${f.code}`)
+    return { ...base, repeat: 'MONTHLY', monthly: 'last' };
+  return custom;
+};
+
+/** The rule the form's repeat choices make, or null when it does not repeat */
+export const repeatBody = f => {
+  if (f.repeat === 'none') return null;
+  if (f.repeat === 'custom') return f.custom;
+  const rule = { freq: f.repeat, interval: Number(f.interval) || 1 };
+  const facts = dateFacts(f.date);
+  if (f.repeat === 'WEEKLY')
+    rule.byDay = f.weekdays.length ? f.weekdays : facts ? [facts.code] : [];
+  if (f.repeat === 'MONTHLY' && facts && f.monthly !== 'day')
+    rule.byDay = [f.monthly === 'last' ? `-1${facts.code}` : `${facts.nth}${facts.code}`];
+  if (f.ends === 'until') rule.until = f.until || null;
+  if (f.ends === 'count') rule.count = Number(f.count) || 1;
+  return rule;
+};
+
 /** The form's fields for a new event, or for editing `event` (its own local date and time, in its own zone) */
 export const formFields = (event, zone) =>
   event
@@ -54,6 +172,7 @@ export const formFields = (event, zone) =>
         allDay: event.allDay,
         timeZone: event.timeZone || zone,
         ...event.local,
+        ...repeatFields(event.repeat, event.local.date),
       }
     : {
         title: '',
@@ -64,6 +183,7 @@ export const formFields = (event, zone) =>
         endDate: '',
         endTime: '',
         timeZone: zone,
+        ...NO_REPEAT,
       };
 
 /** What the form sends: only the fields that apply */
@@ -75,6 +195,7 @@ export const formBody = f =>
         allDay: true,
         date: f.date,
         endDate: f.endDate || null,
+        repeat: repeatBody(f),
       }
     : {
         title: f.title,
@@ -85,4 +206,5 @@ export const formBody = f =>
         endDate: f.endTime && f.endDate ? f.endDate : null,
         endTime: f.endTime || null,
         timeZone: f.timeZone,
+        repeat: repeatBody(f),
       };

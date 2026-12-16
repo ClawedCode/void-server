@@ -1,8 +1,8 @@
 {
   "name": "void-plugin-calendar",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "minServerVersion": "0.19.0",
-  "description": "Event scheduling with memory: local events with explicit time zones, upcoming ones offered to chat when a message is about time, a passed event turned into a memory when you choose, and iCalendar import and export",
+  "description": "Event scheduling with memory: local events with explicit time zones, repeating events, upcoming ones offered to chat when a message is about time, a passed event turned into a memory when you choose, and iCalendar import and export",
   "server": {
     "entry": "server/index.js"
   },

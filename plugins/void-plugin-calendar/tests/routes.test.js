@@ -6,74 +6,32 @@ const assert = require('node:assert/strict')
 const fs = require('fs')
 const path = require('path')
 const express = require('express')
-const { buildPluginContext } = require('../../../server/plugin-loader')
-const { errorHandler } = require('../../../server/middleware/error-handler')
-const { createChatContextRegistry } = require('../../../server/services/plugin-api/plugin-chat-context')
 const { tmpDir } = require('../../../tests/unit/helpers/tmp-dir')
-const { createEventStore } = require('../server/store')
-const { createRouter } = require('../server/routes')
-const { registerCalendarContext } = require('../server/context')
+const { startCalendar, manifest, createChatContextRegistry, buildPluginContext } = require('./harness')
 
-const ADMIN = 'calendar-routes-test-token'
-const savedAdmin = process.env.ADMIN_TOKEN
-let clock = Date.parse('2026-12-15T12:00:00Z') // Tue 15 Dec, 13:00 in Berlin
-const audits = []
+let cal = null
 let call = null
-let server = null
-let dataRoot = null
-let chatContext = null
-let ctx = null
+let ask = null
+let ledger = null
+let audits = null
+const setClock = (iso) => { cal.state.clock = Date.parse(iso) }
 
 test.before(async () => {
-  process.env.ADMIN_TOKEN = ADMIN
-  dataRoot = tmpDir('calendar-routes-')
-  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'manifest.json'), 'utf8'))
-  chatContext = createChatContextRegistry()
-  ctx = buildPluginContext({
-    manifest,
-    pluginName: 'void-plugin-calendar',
-    mountPath: '/calendar',
-    inTree: true,
-    core: { dataRoot, express, appVersion: '0.19.0', chatContext, audit: { record: (req, action, target, detail) => audits.push({ action, target, detail }) } }
-  })
-  // The plugin's own wiring, with the test clock
-  const store = createEventStore({ file: ctx.lib.resolveInside(ctx.dataDir, 'events.json'), lib: ctx.lib })
-  await store.update((data) => { data.settings.timeZone = 'Europe/Berlin' })
-  registerCalendarContext({ chatContext: ctx.services.chatContext, store, now: () => clock })
-  const app = express()
-  app.use(express.json({ limit: '3mb' }))
-  app.use(ctx.apiPath, createRouter({ express, store, lib: ctx.lib, audit: ctx.audit, requireOwner: ctx.guards.requireOwner, now: () => clock }))
-  app.use(errorHandler)
-  server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)) })
-  const { port } = server.address()
-  call = async (method, route, body, { auth = true, raw = false } = {}) => {
-    const res = await fetch(`http://127.0.0.1:${port}/api/calendar${route}`, {
-      method,
-      headers: { 'content-type': 'application/json', ...(auth ? { authorization: `Bearer ${ADMIN}` } : {}) },
-      body: body === undefined ? undefined : JSON.stringify(body)
-    })
-    return { status: res.status, headers: res.headers, body: raw ? await res.text() : await res.json() }
-  }
+  cal = await startCalendar({ zone: 'Europe/Berlin', clock: Date.parse('2026-12-15T12:00:00Z') }) // Tue 15 Dec, 13:00 in Berlin
+  ;({ call, ask, ledger } = cal)
+  audits = cal.state.audits
 })
 
-test.after(async () => {
-  if (savedAdmin === undefined) delete process.env.ADMIN_TOKEN
-  else process.env.ADMIN_TOKEN = savedAdmin
-  await new Promise(resolve => server.close(resolve))
-})
+test.after(() => cal.stop())
 
-const provider = () => chatContext.providers().find(p => p.plugin === 'void-plugin-calendar')
-const ledger = () => JSON.parse(fs.readFileSync(path.join(dataRoot, 'void-plugin-calendar', 'events.json'), 'utf8'))
-const ask = (message) => provider().provide({ message, chat: { id: 'c' }, maxTokens: 200 })
 const ids = {}
 
 test('the manifest asks only for chatContext, mounts at /calendar, and the plugin loads through its entry', async () => {
-  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'manifest.json'), 'utf8'))
-  assert.deepEqual(manifest.capabilities, ['chatContext'])
-  assert.equal(manifest.defaultMountPath, '/calendar')
-  // Its own registry and data dir, so the shared one below keeps the test clock's provider
+  assert.deepEqual(manifest().capabilities, ['chatContext'])
+  assert.equal(manifest().defaultMountPath, '/calendar')
+  // Its own registry and data dir, so the shared one keeps the test clock's provider
   const registry = createChatContextRegistry()
-  const own = buildPluginContext({ manifest, pluginName: 'void-plugin-calendar', mountPath: '/calendar', inTree: true, core: { dataRoot: tmpDir('calendar-entry-'), express, appVersion: '0.19.0', chatContext: registry } })
+  const own = buildPluginContext({ manifest: manifest(), pluginName: 'void-plugin-calendar', mountPath: '/calendar', inTree: true, core: { dataRoot: tmpDir('calendar-entry-'), express, appVersion: '0.19.0', chatContext: registry } })
   require('..')(express(), { ...own, log: { info: () => {}, warn: () => {}, error: () => {} } })
   assert.deepEqual(registry.providers().map(p => [p.plugin, p.id]), [['void-plugin-calendar', 'upcoming']])
 })
@@ -98,7 +56,7 @@ test('an event entered in another zone is stored as an instant with its zone and
   assert.deepEqual(e.local, { date: '2026-12-16', time: '09:00', endDate: '', endTime: '09:30' })
   assert.equal(e.passed, false)
   assert.equal(e.uid, `${e.id}@void-server`)
-  assert.deepEqual(audits.at(-1), { action: 'plugin.calendar.event.create', target: e.id, detail: { allDay: false } })
+  assert.deepEqual(audits.at(-1), { action: 'plugin.calendar.event.create', target: e.id, detail: { allDay: false, repeat: null } })
 
   const allDay = await call('POST', '/events', { title: 'Holiday', allDay: true, date: '2026-12-24', endDate: '2026-12-26' })
   assert.equal(allDay.body.event.when, 'Thu 24 Dec 2026 – Sat 26 Dec 2026 (all day)')
@@ -138,11 +96,11 @@ test('chat is offered the coming week, titles and times only, when a message is 
   assert.doesNotMatch(text, /draft/, 'notes are never sent')
   assert.equal(await ask('tell me a story about cats'), null)
   assert.match(await ask('remind me what the Ana call was about'), /Call with Ana/)
-  clock = Date.parse('2026-12-16T14:10:00Z')
+  setClock('2026-12-16T14:10:00Z')
   assert.match(await ask('am I busy?'), /- now, Wed 16 Dec 2026, 15:00–15:30: Call with Ana/)
-  clock = Date.parse('2026-12-18T12:00:00Z')
+  setClock('2026-12-18T12:00:00Z')
   assert.match(await ask('any plans this week?'), /Holiday/, 'the holiday is within 7 days now')
-  clock = Date.parse('2026-12-15T12:00:00Z')
+  setClock('2026-12-15T12:00:00Z')
 })
 
 test('changing the owner\'s zone changes the labels, not the events', async () => {
@@ -191,7 +149,7 @@ test('import adds a calendar file\'s events, skips duplicates, flags hostile tex
   assert.equal(res.status, 200, JSON.stringify(res.body))
   assert.equal(res.body.imported, 3)
   assert.equal(res.body.flagged, 1)
-  assert.equal(res.body.recurring, 1)
+  assert.equal(res.body.repeating, 1, 'a daily rule is kept')
   assert.deepEqual(res.body.skipped, { cancelled: 1 })
   const events = (await call('GET', '/events')).body.events
   const standup = events.find(e => e.uid === 'standup@example.org')
@@ -214,7 +172,7 @@ test('import adds a calendar file\'s events, skips duplicates, flags hostile tex
   assert.match(memory.content.context, /imported from a calendar file/)
 
   // The page's report that it stored a memory is refused for an event not over yet, or flagged
-  assert.equal((await call('POST', `/events/${standup.id}/remembered`, { memoryId: `mem_cal_${standup.id.slice(4)}` })).status, 409)
+  assert.equal((await call('POST', `/events/${standup.id}/remembered`, { memoryId: `mem_cal_${standup.id.slice(4)}_20261217`, on: '2026-12-17' })).status, 409)
   assert.equal((await call('POST', `/events/${evil.id}/remembered`, { memoryId: `mem_cal_${evil.id.slice(4)}` })).status, 422)
   assert.equal((await call('POST', `/events/${retro.id}/remembered`, { memoryId: memory.id })).status, 200)
 
@@ -252,6 +210,6 @@ test('editing and deleting', async () => {
   assert.deepEqual(audits.at(-1), { action: 'plugin.calendar.event.delete', target: ids.concert, detail: {} })
   assert.equal((await call('DELETE', `/events/${ids.concert}`)).status, 404)
   assert.equal((await call('GET', '/events/..%2Fx/memory')).status, 400)
-  const mode = fs.statSync(path.join(dataRoot, 'void-plugin-calendar', 'events.json')).mode & 0o777
+  const mode = fs.statSync(path.join(cal.dataRoot, 'void-plugin-calendar', 'events.json')).mode & 0o777
   assert.equal(mode, 0o600)
 })
