@@ -73,6 +73,7 @@ const ROUTES = [
   ['GET', '/updates'], ['GET', '/void-plugin-a/check-update'], ['POST', '/void-plugin-a/update', {}],
   ['GET', '/directory'], ['POST', '/directory/reviews', {}], ['POST', '/directory/listings', {}],
   ['POST', '/directory/retract/bafkreia', {}], ['POST', '/directory/refresh', {}], ['POST', '/directory/install', {}],
+  ['POST', '/directory/pins', {}], ['POST', '/directory/remote-pins/bafkreia', {}], ['POST', '/directory/remote-pins/bafkreia/check', {}],
   ['GET', '/connections'], ['PUT', '/connections/context', { enabled: false }],
   ['PUT', '/connections/federation', { plugins: { 'void-plugin-a': false } }]
 ]
@@ -91,7 +92,7 @@ test('changes name requireOwner themselves, not only the app-wide gate', () => {
     .filter(layer => layer.route)
     .filter(layer => layer.route.stack.some(s => s.name === 'requireOwner'))
     .map(layer => `${Object.keys(layer.route.methods)[0].toUpperCase()} ${layer.route.path}`)
-  assert.deepEqual(guarded.sort(), ['DELETE /:name', 'POST /:name/update', 'POST /directory/install', 'POST /directory/listings', 'POST /directory/refresh', 'POST /directory/retract/:cid', 'POST /directory/reviews', 'POST /install', 'PUT /:name/config', 'PUT /:name/enable', 'PUT /connections/context', 'PUT /connections/federation'])
+  assert.deepEqual(guarded.sort(), ['DELETE /:name', 'POST /:name/update', 'POST /directory/install', 'POST /directory/listings', 'POST /directory/pins', 'POST /directory/refresh', 'POST /directory/remote-pins/:cid', 'POST /directory/remote-pins/:cid/check', 'POST /directory/retract/:cid', 'POST /directory/reviews', 'POST /install', 'PUT /:name/config', 'PUT /:name/enable', 'PUT /connections/context', 'PUT /connections/federation'])
 })
 
 test('GET /api/plugins merges runtime status and hides loader internals', async (t) => {

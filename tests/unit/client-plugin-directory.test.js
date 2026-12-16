@@ -55,3 +55,17 @@ test('search looks at name, repository, descriptions and categories', async () =
   assert.equal(matchesSearch(plugin, 'media'), true)
   assert.equal(matchesSearch(plugin, 'audio'), false)
 })
+
+test('your statements: a line per statement and what to say about their pins', async () => {
+  const { ownStatementLine, statementPinNotice } = await load()
+  assert.equal(ownStatementLine({ kind: 'review', name: 'void-plugin-loom', version: '1.0.0', rating: 4 }), 'Review of loom 1.0.0 ★★★★☆')
+  assert.equal(ownStatementLine({ kind: 'listing', name: 'void-plugin-loom', version: '1.0.0' }), 'Listing of loom 1.0.0')
+  assert.equal(ownStatementLine({ kind: 'retract', name: 'void-plugin-loom', version: null }), 'Retraction of a statement about loom')
+
+  const own = [{ pinned: true }, { pinned: false }]
+  assert.equal(statementPinNotice({ available: true, ipfs: true }, []), null)
+  assert.equal(statementPinNotice({ available: false, ipfs: true }, own), null)
+  assert.equal(statementPinNotice({ available: true, ipfs: false }, own).kind, 'off')
+  assert.match(statementPinNotice({ available: true, ipfs: true }, own).text, /^1 of your statements is not pinned/)
+  assert.equal(statementPinNotice({ available: true, ipfs: true }, [{ pinned: true }]), null)
+})

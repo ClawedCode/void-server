@@ -18,6 +18,7 @@ import {
 import ListingInstallModal from './ListingInstallModal';
 import ReviewModal from './ReviewModal';
 import PublishListingModal from './PublishListingModal';
+import OwnStatementsCard from './OwnStatementsCard';
 
 const formatTime = iso => (iso ? new Date(iso).toLocaleString() : 'never');
 
@@ -229,6 +230,8 @@ const DiscoverPluginsTab = ({ installing, handleCatalogInstall, onInstalled, onS
           onRetract={retract}
         />
       ))}
+
+      <OwnStatementsCard data={data} onChanged={load} />
 
       {installTarget && (
         <ListingInstallModal

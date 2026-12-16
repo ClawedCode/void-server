@@ -20,6 +20,9 @@
  * POST   /api/plugins/directory/retract/:cid  retract one of the owner's statements (201), body { note? }
  * POST   /api/plugins/directory/refresh  pull listings and reviews from verified and trusted peers now
  * POST   /api/plugins/directory/install  install from a listing the owner confirmed (or update one installed from a listing), body { cid, confirm: { name, sha256, capabilities } }
+ * POST   /api/plugins/directory/pins     pin every own statement not pinned yet on the IPFS node now (and ask Pinata, when it is set up)
+ * POST   /api/plugins/directory/remote-pins/:cid  ask Pinata to pin an own statement by its CID (202; 200 when a job for it is active or pinned)
+ * POST   /api/plugins/directory/remote-pins/:cid/check  ask Pinata now how an own statement's remote pin is doing
  *
  * deps: pluginManager (server/services/plugin-manager/; null in bootstrap mode, where only an empty list is served),
  * versionService, scheduler, getPlugins (loaded plugins; tests), bus, chatContext and federationMessages (the shared plugin bus,
@@ -157,21 +160,40 @@ const createPluginRoutes = ({ pluginManager, versionService, scheduler, getPlugi
   });
 
   router.post('/directory/reviews', requireOwner, async (req, res) => {
-    const { cid, statement } = await getDirectory().publishReview(req.body);
+    const { cid, statement, pin } = await getDirectory().publishReview(req.body);
     audit.record(req, 'plugin.review', statement.subject.name, { cid, rating: statement.rating });
-    res.status(201).json({ success: true, cid, statement });
+    res.status(201).json({ success: true, cid, statement, pin });
   });
 
   router.post('/directory/listings', requireOwner, async (req, res) => {
-    const { cid, statement, warnings } = await getDirectory().publishListing(req.body);
+    const { cid, statement, warnings, pin } = await getDirectory().publishListing(req.body);
     audit.record(req, 'plugin.listing', statement.subject.name, { cid, version: statement.version, sha256: statement.listing.sha256 });
-    res.status(201).json({ success: true, cid, statement, warnings });
+    res.status(201).json({ success: true, cid, statement, warnings, pin });
   });
 
   router.post('/directory/retract/:cid', requireOwner, async (req, res) => {
-    const { cid, statement } = await getDirectory().retract(req.params.cid, req.body);
+    const { cid, statement, pin } = await getDirectory().retract(req.params.cid, req.body);
     audit.record(req, 'plugin.statement.retract', statement.subject.name, { cid, target: statement.target });
-    res.status(201).json({ success: true, cid, statement });
+    res.status(201).json({ success: true, cid, statement, pin });
+  });
+
+  // Pins of the owner's own statements (ADR 0033): on the IPFS node, and on Pinata by CID as records are
+  router.post('/directory/pins', requireOwner, async (req, res) => {
+    const result = await getDirectory().pinNow();
+    audit.record(req, 'plugin.statement.pin', 'plugin-statements', { pinned: result.pinned, remote: result.remote });
+    res.json({ success: true, ...result });
+  });
+
+  router.post('/directory/remote-pins/:cid', requireOwner, async (req, res) => {
+    const { cid } = req.params;
+    const { job, reused } = await getDirectory().remotePin(cid);
+    audit.record(req, 'plugin.statement.remote-pin', cid, { api: job.api, state: job.state, reused });
+    res.status(reused ? 200 : 202).json({ success: true, reused, job });
+  });
+
+  router.post('/directory/remote-pins/:cid/check', requireOwner, async (req, res) => {
+    const job = await getDirectory().checkRemotePin(req.params.cid);
+    res.json({ success: true, job });
   });
 
   router.post('/directory/refresh', requireOwner, async (req, res) => {

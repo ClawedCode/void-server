@@ -537,13 +537,16 @@ const CID_TOKEN = /^[A-Za-z0-9]{1,128}$/;
 
 /**
  * Throw unless `cid` may be unpinned: 400 when it is not one CID token this server can read, 409 when it names an own
- * published record in any spelling. Every unpin runs it before any request; routes may call it first.
+ * published record or an own plugin statement in any spelling. Every unpin runs it before any request; routes may
+ * call it first.
  */
 async function assertUnpinnable(cid) {
   if (typeof cid !== 'string' || !CID_TOKEN.test(cid) || !isCid(cid)) throw new HttpError(400, 'Not a CID');
   // Required here, not at load: the record service wires this module in, and loading it must not touch disk
   const { getRecordService, RECORD_UNPIN_REFUSAL } = require('./federation/records/record-service');
   if (await getRecordService().isOwnRecord(cid)) throw new HttpError(409, RECORD_UNPIN_REFUSAL);
+  const { getStatementPins, STATEMENT_UNPIN_REFUSAL } = require('./plugin-manager/statements/statement-pins');
+  if (await getStatementPins().isOwnCid(cid)) throw new HttpError(409, STATEMENT_UNPIN_REFUSAL);
 }
 
 /**
@@ -762,8 +765,8 @@ async function checkPinata() {
 const RECORD_REUPLOAD_REFUSAL = 'This CID is a published record. Re-uploading it would give it another CID: pin it by its CID from Federation › Records instead.';
 
 /**
- * Throw 409 when `cid` names a record the record store holds, in any spelling: a record is pinned remotely by its
- * CID (records/record-remote-pin.js), never re-uploaded
+ * Throw 409 when `cid` names a record the record store holds or an own plugin statement, in any spelling: both are
+ * pinned remotely by their CID (records/record-remote-pin.js), never re-uploaded
  */
 async function assertNotRecord(cid) {
   const digest = typeof cid === 'string' && CID_TOKEN.test(cid) ? cidDigest(cid) : null;
@@ -771,6 +774,8 @@ async function assertNotRecord(cid) {
   // Required here, not at load, as in assertUnpinnable
   const { getRecordStore } = require('./federation/records/record-store');
   if (await getRecordStore().entryByDigest(digest)) throw new HttpError(409, RECORD_REUPLOAD_REFUSAL);
+  const { getStatementPins, STATEMENT_REUPLOAD_REFUSAL } = require('./plugin-manager/statements/statement-pins');
+  if (await getStatementPins().isOwnCid(cid)) throw new HttpError(409, STATEMENT_REUPLOAD_REFUSAL);
 }
 
 /**
