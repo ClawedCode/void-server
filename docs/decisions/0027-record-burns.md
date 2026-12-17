@@ -1,6 +1,6 @@
 # 0027. Record burns: an on-chain SPL burn bound to a record's CID by its memo
 
-**Status:** Accepted. **The burn amounts below are network parameters that the owner must review before anyone enables burning on mainnet.**
+**Status:** Accepted. The default amounts are settled ([Amounts](#amounts), [#379](https://github.com/ClawedCode/void-server/issues/379)).
 
 ## Context
 
@@ -20,14 +20,23 @@ Burning is real money. It is irreversible, and a mistake (wrong amount, wrong ne
 - **Spending is the owner's alone.** Turning burning on or changing the burn settings, quoting and burning take the owner key or an owner sign-in (`requireOwner`), not the federation admin role: `FEDERATION_ADMIN_TOKEN` or a local caller without the key can read burn settings, scan and name proofs, but cannot spend.
 - **Weight.** `getBurnWeight(cid)` answers `{ verified, amount, raw, txs, pending, minimum, meetsMinimum, network }` from the ledger alone, with no RPC: `amount` is the verified total in whole tokens on the configured network and mint, `txs` the verified signatures. Governance reads this. `meetsMinimum` says whether the total reaches the minimum for the record's kind.
 - **Ranking, not rejection.** An unburned record stays valid everywhere: it is stored, mirrored, importable and resolvable exactly as before. Burns only order the commons: the mirrored records list puts records meeting their minimum first, then any burned record, by amount, then newest; mirrored authors are ordered by what they burned. With the mirror setting **Only propose records whose author burned** (`burnToPropose`, off by default) the mirror proposes a mirrored publish to the inbox only when its verified burn meets the minimum; an unburned one is still stored and can be reviewed by hand. Quality over quantity: a burn lifts a record, it never silences one.
-- **Network parameters (owner review needed).** Defaults: mainnet-beta, the $CLAWED mint (`ELusVXzUPHyAuPB3M7qemr2Y2KshiWnGXauK17XYpump`, 6 decimals), and minimums of **1,000** $CLAWED for a `publish`, **250** for a `patch`, **250** for an `invalidate` and **100** for an `annotate`. They are deliberately small, so a mistaken burn costs little while the network learns what a meaningful burn is; they are far below the token gate's lowest tier (100,000). Each server can change them (and the network and mint, for a local test cluster), which changes only how that server ranks: the chain holds the burns, each server decides what it counts.
+- **Network parameters.** Defaults: mainnet-beta, the $CLAWED mint (`ELusVXzUPHyAuPB3M7qemr2Y2KshiWnGXauK17XYpump`, 6 decimals), and minimums of **1,000** $CLAWED for a `publish`, **250** for a `patch`, **250** for an `invalidate` and **100** for an `annotate`. They are fixed token amounts, deliberately small, and far below the token gate's lowest tier (100,000); [Amounts](#amounts) says why. Each server can change them (and the network and mint, for a local test cluster), which changes only how that server ranks: the chain holds the burns, each server decides what it counts.
+
+## Amounts
+
+Decided in [#379](https://github.com/ClawedCode/void-server/issues/379): the defaults stay **1,000** $CLAWED per publish, **250** per patch, **250** per withdrawal and **100** per note, as fixed token amounts that do not follow the token's price.
+
+- **No price feed.** Following the price would need a price oracle: a network dependency, and an outside feed that would reorder every server's commons in a way nobody can check from the chain. A fixed amount can be checked by anyone holding the transaction.
+- **Small on purpose.** Burns rank and never reject, so a mistaken burn should cost little while the network learns what a meaningful burn is. Patches and withdrawals are never forced to burn.
+- **Burning stays off.** It is off by default, and each burn is still the owner's explicit two-step act.
+- **Changing them.** The amounts change by a new ADR once there is real burn data, not by following a market.
 
 ## Consequences
 
 - **A burn proves intent, not truth.** Anyone can burn for their own records; a large burn makes a record rank higher, not correct. Governance decides what weight to give it.
 - **Only the author's burns count.** Another wallet burning for someone else's record (an endorsement) is not counted; that is a governance question, left to it.
 - **Discovery takes time, not luck.** A busy wallet, or one flooded with junk that names its records, is read 3000 signatures and 25 transactions per run, resuming where the last run stopped, so a deep burn is reached after several runs rather than missed. The owner can name a signature to have it checked at once. The signature list does not say which accounts signed, so every candidate whose memo names a held record costs one transaction fetch; the per-scan budget bounds that. Public RPCs rate-limit signature lists, so a server with many authors fills in over several runs.
-- **Weights differ by server.** Two servers with different minimums, mints or networks rank differently. The defaults are the network's, and the PR and this record flag them for review.
+- **Weights differ by server.** Two servers with different minimums, mints or networks rank differently. The defaults are the network's.
 - **Patches and withdrawals can be burned for, never forced to.** Requiring a burn to correct or withdraw would make fixing a mistake cost money and keep wrong records alive; a withdrawal without a burn still withdraws.
 - **Tests never touch a real cluster.** Unit tests use parsed-transaction fixtures and mocked RPCs; `tests/unit/record-burns-validator.test.js` runs a real burn against a local `solana-test-validator` when `VOID_TEST_SOLANA_VALIDATOR=1` and the validator is installed.
 
