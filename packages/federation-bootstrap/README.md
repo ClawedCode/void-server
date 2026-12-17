@@ -15,12 +15,10 @@ so a node built with it speaks exactly what void-servers speak.
 
 ## Install
 
-```bash
-npm install @clawedcode/federation-bootstrap
-```
-
-Until the first release is on npm, install it from a void-server checkout:
-`npm install /path/to/void-server/packages/federation-bootstrap`. Node.js 22 or newer.
+The package is not published to npm. It is void-server's federation protocol, kept in this
+repository so the server and anything built from the same checkout run identical code. Install it
+from a void-server checkout: `npm install /path/to/void-server/packages/federation-bootstrap`.
+Node.js 22 or newer.
 
 ## Quick start
 
@@ -276,23 +274,12 @@ sealed by that peer.
 Semantic versioning. The wire format (routes, field names, key order, signatures) changes only in a
 major version, and void-server's tests pin it with vectors made by void-server's own earlier code.
 
-## Publishing (maintainers)
+## Versions
 
-Publishing is a manual step for the package's owner; CI never publishes. From a clean `main`:
-
-```bash
-cd packages/federation-bootstrap
-npm test                        # also covered by npm run test:unit at the repository root
-npm pack --dry-run              # lists exactly what will be published: src/, README.md, LICENSE, package.json
-npm login                       # an account that may publish to the @clawedcode scope
-npm publish --access public     # first publish of a scoped package must be public
-git tag federation-bootstrap-v0.1.0 && git push origin federation-bootstrap-v0.1.0
-```
-
-For a new version: bump `version` here and the `@clawedcode/federation-bootstrap` dependency in the
-root `package.json` to the same value, run `npm install` at the root (the lockfile records the link),
-and commit both before publishing. void-server always runs the copy in its repository, never the one
-on npm; `tests/unit/guards/workspace-packages.test.js` fails when the two versions differ.
+The package is `private` and never published. For a new version: bump `version` here and the
+`@clawedcode/federation-bootstrap` dependency in the root `package.json` to the same value, run
+`npm install` at the root (the lockfile records the link) and commit both;
+`tests/unit/guards/workspace-packages.test.js` fails when the two versions differ.
 
 ## License
 
