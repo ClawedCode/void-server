@@ -33,7 +33,7 @@ All pm2 entry points (CLI, `npm start`, setup/update scripts) share PM2's defaul
 | `tests/unit/`, `tests/unit/guards/` | `node:test` unit tests (plugins keep theirs in `plugins/<name>/tests/`, packages in `packages/<name>/tests/`); repo-wide rule checks |
 | `tests/e2e/` | Cucumber features, steps and mocks ([docs/TESTING.md](docs/TESTING.md)) |
 | `UPGRADING.md` | Releases that need manual steps; the self-updater reads it |
-| `.github/workflows/` | `pr-checks.yml`, `docker.yml` (release), `e2e-api.yml` (nightly) |
+| `.github/workflows/` | `pr-checks.yml`, `docker.yml` (release), `e2e-api.yml` (nightly), `publish-federation-bootstrap.yml` (npm, on a `federation-bootstrap-v*` tag) |
 | `.githooks/` | `pre-commit`, `commit-msg`, `pre-push`; install with `npm run hooks:install` |
 | `docs/decisions/` | Architecture decision records ([README](docs/decisions/README.md)) |
 

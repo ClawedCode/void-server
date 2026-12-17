@@ -78,3 +78,5 @@ git commit -am "Release v0.x.x" && git tag v0.x.x && git push origin main --tags
 ```
 
 The tag runs `.github/workflows/docker.yml`: unit and boot smoke tests, then the Docker image build, smoke test, push and a GitHub release whose notes GitHub generates from the PRs merged since the last tag. When `UPGRADING.md` gained an entry, make the tag annotated with a `BREAKING:` line (`git tag -a v0.x.x -m "BREAKING: ..."`) so older installs refuse the automatic update too. To exercise the image build without publishing, run that workflow manually (its `dry_run` input defaults to on).
+
+The `@clawedcode/federation-bootstrap` package is released separately: bump its version and the root dependency together in a PR, then push a plain `federation-bootstrap-v<version>` tag from `main`. That runs `.github/workflows/publish-federation-bootstrap.yml` (package tests, tag and tarball check, `npm publish --provenance` with the `NPM_TOKEN` secret); a manual run is a dry run. Details in the [package README](../../../packages/federation-bootstrap/README.md#publishing-maintainers).
