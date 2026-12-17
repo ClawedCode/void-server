@@ -24,7 +24,7 @@
 // GET  /api/federation/records/remote-pins          remote pins on Pinata: whether Pinata is set up and its key may pin by CID, and every job
 // POST /api/federation/records/remote-pins/:cid     ask Pinata to pin a held record by its CID (202; 200 when a job for it is active or pinned)
 // POST /api/federation/records/remote-pins/:cid/check  ask Pinata now how a record's remote pin is doing
-// GET  /api/federation/records/burns/settings       the record burn settings, the network the Solana RPC is on, whether the wallet can burn and its addresses
+// GET  /api/federation/records/burns/settings       the record burn settings, the network the Solana RPC is on, whether the wallet can burn and (owner only) its addresses
 // PUT  /api/federation/records/burns/settings       change the record burn settings (owner only), body any of { burning, verify, network, mint, decimals, amounts }
 // POST /api/federation/records/burns/scan/:author   read the chain for burns by an author of held records (for any held record) and verify them
 // GET  /api/federation/records/burns/:cid           a held record's verified burn weight and endorsements, and every burn proof known for it
@@ -34,7 +34,7 @@
 
 const express = require('express');
 const { requireFederationRole, requirePeerTrustLevel } = require('../../middleware/federation-auth');
-const { requireOwner } = require('../../middleware/require-owner');
+const { requireOwner, isOwner } = require('../../middleware/require-owner');
 const { getRecordService } = require('../../services/federation/records/record-service');
 // Loaded at startup so the inbox approval hook for the record kind is registered before any item is approved
 const { getRecordImporter } = require('../../services/federation/records/record-import');
@@ -265,7 +265,8 @@ router.post('/records/remote-pins/:cid/check', requireFederationRole('admin'), a
 });
 
 router.get('/records/burns/settings', requireFederationRole('admin'), async (req, res) => {
-  res.json({ success: true, ...(await getRecordBurns().overview()) });
+  // The wallet addresses a record can be backed from are the owner's to see, not the federation admin's
+  res.json({ success: true, ...(await getRecordBurns().overview({ withAddresses: isOwner(req) })) });
 });
 
 // Spending is the owner's alone (ADR 0027): turning burning on, quoting and burning take the owner key or an owner

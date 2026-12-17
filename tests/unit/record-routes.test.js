@@ -565,7 +565,7 @@ const asOwner = (t) => {
 
 const stubBurns = (t, burns) => {
   asOwner(t)
-  t.mock.method(burns, 'overview', async () => ({ settings: { burning: false }, rpc: { network: 'mainnet-beta', matches: true }, wallet: { available: true, reason: null } }))
+  t.mock.method(burns, 'overview', async ({ withAddresses = false } = {}) => ({ settings: { burning: false }, rpc: { network: 'mainnet-beta', matches: true }, wallet: { available: true, reason: null, ...(withAddresses && { addresses: [{ publicKey: confirm.wallet, label: 'Main' }] }) } }))
   t.mock.method(burns, 'updateSettings', async (patch) => ({ burning: false, ...patch }))
   t.mock.method(burns, 'discover', async () => ({ found: 1, scanned: 3 }))
   t.mock.method(burns, 'recordBurns', async (cid) => ({ cid, kind: 'publish', author: confirm.wallet, weight: { verified: false }, proofs: [] }))
@@ -679,4 +679,18 @@ test('POST /records/burns/:cid/quote passes a backer; a backing burn is audited 
   assert.deepEqual(burns.quote.mock.calls[0].arguments, [BURN_CID, { amount: undefined, backer: confirm.wallet }])
   await call('POST', `/records/burns/${BURN_CID}/burn`, { quoteId: 'q1', confirm }, OWNER)
   assert.equal(audits[0].detail.backing, true)
+})
+
+test('GET /records/burns/settings shows the wallet addresses to the owner only, not to the federation admin token', async (t) => {
+  for (const role of ['admin', 'local']) {
+    const { call, burns } = await start(t, undefined, role)
+    stubBurns(t, burns)
+    const admin = await call('GET', '/records/burns/settings')
+    assert.equal(admin.status, 200)
+    assert.equal(admin.body.wallet.addresses, undefined, role)
+    assert.deepEqual(burns.overview.mock.calls[0].arguments, [{ withAddresses: false }])
+    const owner = await call('GET', '/records/burns/settings', undefined, OWNER)
+    assert.deepEqual(owner.body.wallet.addresses, [{ publicKey: confirm.wallet, label: 'Main' }])
+    assert.deepEqual(burns.overview.mock.calls[1].arguments, [{ withAddresses: true }])
+  }
 })

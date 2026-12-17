@@ -452,9 +452,10 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
   /**
    * Read the chain for burns by `author`: the finalized signatures of the author's wallet, newest first, down to where
    * the last complete scan began. Each whose memo names a record this server holds is fetched and checked: a burn by
-   * that wallet for its own record, or for another author's (an endorsement, ADR 0036). Only a real burn by that
-   * wallet is written down (as a `chain` hint and its `verified` line), so transactions that merely name a record
-   * leave no trace and cannot crowd out its burn. One scan reads at most MAX_SIGNATURE_PAGES pages and
+   * that wallet for its own record, or for another author's (an endorsement, ADR 0036). Only a burn that counts is
+   * written down (as a `chain` hint and its `verified` line): the record author's burn, or an endorsement by that
+   * wallet at least the floor. Transactions that merely name a record, and dust, leave no trace and cannot crowd out
+   * a record's burn. One scan reads at most MAX_SIGNATURE_PAGES pages and
    * fetches at most MAX_FETCHES_PER_SCAN transactions; when it stops early (or the RPC fails) it keeps its place, and
    * the next scan resumes from there, so an older burn under many newer transactions is still reached. The scan's
    * starting point moves only once it has caught up. Resolves { found, scanned, caughtUp }.
@@ -478,27 +479,39 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
     let caughtUp = false
     let stopped = false
 
-    // One signature of the author's list; false when the scan must stop before it (out of fetches, or the RPC failed)
+    // One signature of the wallet's list; false when the scan must stop before it (out of fetches, or the RPC failed).
+    // Its transaction is fetched at most once, however many held records its memo field names, and checked against
+    // each of them.
     const handle = async (entry) => {
       if (entry?.err || !isSignature(entry?.signature)) return true
+      const tx = entry.signature
+      const candidates = []
       for (const cid of memoCids(entry.memo)) {
-        const key = keyOf(cid, entry.signature)
-        const known = proofs.get(key)
+        const known = proofs.get(keyOf(cid, tx))
         if (known && known.state !== 'pending') continue
         const held = await heldRecord(cid)
-        if (!held) continue
-        if (fetches === 0) return false
-        fetches--
+        if (held) candidates.push({ cid, held })
+      }
+      if (candidates.length === 0) return true
+      if (fetches === 0) return false
+      fetches--
+      const fetched = await fetchFinalized(tx)
+      if (fetched.err) return false
+      if (!fetched.parsed) return true // finalized but not served (a pruned RPC): the owner can still name it
+      for (const { cid, held } of candidates) {
+        const known = proofs.get(keyOf(cid, tx))
+        if (known && known.state !== 'pending') continue
         if (known) {
-          await verify(cid, entry.signature)
+          // Named earlier (by the owner, or burned here): checked as verifyNow checks it, with its own wallet
+          const checked = verifiedLine(cid, tx, fetched.parsed, held, settings, network, known.wallet ?? null)
+          await append(checked.error ? { event: 'rejected', cid, tx, reason: checked.error, network } : checked.line)
+          if (!checked.error) found++
           continue
         }
-        const fetched = await fetchFinalized(entry.signature)
-        if (fetched.err) return false
-        if (!fetched.parsed) continue // finalized but not served (a pruned RPC): the owner can still name it
-        const checked = verifiedLine(cid, entry.signature, fetched.parsed, held, settings, network, author)
-        if (checked.error) continue
-        await append({ event: 'hint', cid, tx: entry.signature, source: 'chain' })
+        const checked = verifiedLine(cid, tx, fetched.parsed, held, settings, network, author)
+        // Only a burn that counts is written down: junk leaves no trace, and neither does an endorsement under the floor
+        if (checked.error || !counts({ ...checked.line, state: 'verified' }, settings)) continue
+        await append({ event: 'hint', cid, tx, source: 'chain' })
         await append(checked.line)
         log(`🔥 Record ${checked.line.endorsement ? 'endorsement' : 'burn'} found on chain: ${toWhole(checked.line.raw, settings.decimals)} for ${cid}`)
         found++
@@ -696,16 +709,20 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
     return { cid, kind: entry.kind, author: entry.author, weight: weightOf(cid, settings, entry.kind), proofs: list }
   }
 
-  // The settings, what the read-only RPC is on, and the wallets of this server a record can be backed from (public
-  // addresses only), for the settings card and the burn dialogs
-  const overview = async () => {
+  // The settings, what the read-only RPC is on, and (`withAddresses`, for the owner) the wallets of this server a
+  // record can be backed from (public addresses and labels), for the settings card and the burn dialogs
+  const overview = async ({ withAddresses = false } = {}) => {
     const settings = await getSettings()
     const network = settings.verify ? await rpcNetwork() : null
     const walletMissing = wallet.available()
     return {
       settings,
       rpc: { network, matches: network === settings.network },
-      wallet: { available: !walletMissing, reason: walletMissing || null, addresses: walletMissing ? [] : (wallet.addresses?.() ?? []) }
+      wallet: {
+        available: !walletMissing,
+        reason: walletMissing || null,
+        ...(withAddresses && { addresses: walletMissing ? [] : (wallet.addresses?.() ?? []) })
+      }
     }
   }
 
