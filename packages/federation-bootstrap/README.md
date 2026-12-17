@@ -284,7 +284,8 @@ verifies the attestation in a project that installs it.
 `.github/workflows/publish-federation-bootstrap.yml` runs on a `federation-bootstrap-v<version>` tag push:
 the package's tests, the workspace package guard, a check that the tag names the version in
 `package.json`, a check that `npm pack --dry-run` holds only `src/`, `README.md`, `LICENSE` and
-`package.json` (`scripts/check-package-release.js`), then `npm publish --provenance --access public`.
+`package.json` (`scripts/check-package-release.js`) and a check that the tagged commit is on `main`,
+then `npm publish --provenance --access public`.
 It publishes with the `NPM_TOKEN` repository secret (an npm token from an account that may publish to
 the `@clawedcode` scope) and fails with a clear message when that secret is missing. A manual run
 (Actions > Publish federation-bootstrap > Run workflow) does every step except the publish.

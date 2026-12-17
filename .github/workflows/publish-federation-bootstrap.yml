@@ -41,13 +41,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+          fetch-depth: 0 # the main-branch check below needs origin/main's history
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: '.nvmrc'
           registry-url: 'https://registry.npmjs.org'
-          cache: 'npm'
-          cache-dependency-path: package-lock.json
+          # No npm cache: a cache restored into the job that holds the publish token could have been written by another run
 
       # No install scripts: nothing that runs here needs one, and none runs in a job that can publish
       - name: Install dependencies
@@ -65,6 +65,15 @@ jobs:
         env:
           TAG: ${{ startsWith(github.ref, 'refs/tags/federation-bootstrap-v') && github.ref_name || '' }}
         run: node scripts/check-package-release.js "$PACKAGE_DIR" "$TAG"
+
+      # Only a commit already merged to main is published, whoever pushed the tag
+      - name: Check the tagged commit is on main
+        if: startsWith(github.ref, 'refs/tags/federation-bootstrap-v')
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::The tagged commit $GITHUB_SHA is not on main. Merge the release through a PR, then tag a commit on main."
+            exit 1
+          fi
 
       - name: Publish to npm with provenance
         if: env.PUBLISH == 'true'

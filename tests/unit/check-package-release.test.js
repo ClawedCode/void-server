@@ -42,12 +42,22 @@ test('the publish workflow publishes only on a federation-bootstrap-v* tag push,
 
 test('the publish workflow fails clearly without NPM_TOKEN, and tests and checks before publishing', () => {
   assert.match(workflow, /if \[ -z "\$NPM_TOKEN" \]; then\n\s+echo "::error::The NPM_TOKEN repository secret is not set/)
-  const order = ['Check the npm token', 'npm test --workspace', 'workspace-packages.test.js', 'check-package-release.js', 'npm publish']
+  const order = ['Check the npm token', 'npm test --workspace', 'workspace-packages.test.js', 'check-package-release.js', 'git merge-base --is-ancestor', 'npm publish']
     .map(marker => workflow.indexOf(marker))
   assert.ok(order.every(i => i >= 0), 'every step is present')
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'steps run in this order')
   assert.match(workflow, new RegExp(`PACKAGE_DIR: ${PACKAGE}\\n`))
   assert.ok(fs.existsSync(path.join(root, PACKAGE, 'package.json')))
+})
+
+test('the publish workflow refuses a tagged commit that is not on main, and restores no npm cache', () => {
+  const mainCheck = workflow.split(/\n(?= {6}- )/).find(step => step.includes('git merge-base --is-ancestor'))
+  assert.ok(mainCheck, 'a step checks the tagged commit is on main')
+  assert.match(mainCheck, /if: startsWith\(github\.ref, 'refs\/tags\/federation-bootstrap-v'\)/)
+  assert.match(mainCheck, /git merge-base --is-ancestor "\$GITHUB_SHA" origin\/main/)
+  assert.match(mainCheck, /::error::The tagged commit \$GITHUB_SHA is not on main/)
+  assert.match(workflow, /fetch-depth: 0/, 'the checkout has origin/main history')
+  assert.ok(!/^\s+cache:/m.test(workflow), 'no setup-node cache in the job that holds the publish token')
 })
 
 test('the workflow interpolates no expressions into a run script (values reach scripts through env)', () => {
