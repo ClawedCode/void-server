@@ -2,6 +2,8 @@
 // wallets backing it, ADR 0036), the confirmation rows and the burn settings check. No React here so node --test can
 // import it.
 
+import { shortKey } from '../../lib/pluginDirectory.js';
+
 export const CLAWED_MINT = 'ELusVXzUPHyAuPB3M7qemr2Y2KshiWnGXauK17XYpump';
 export const KINDS = ['publish', 'patch', 'invalidate', 'annotate'];
 export const KIND_LABELS = {
@@ -76,6 +78,75 @@ export const backingWallets = (overview, author) => {
   if (overview?.settings?.burning !== true || !Array.isArray(addresses) || !author) return [];
   if (addresses.some(a => a.publicKey === author)) return [];
   return addresses;
+};
+
+const SIGNATURE = /^[1-9A-HJ-NP-Za-km-z]{64,88}$/;
+
+// null when `text` can be named as a burn transaction (a base58 signature), else a sentence
+export const signatureProblem = text => {
+  const value = String(text ?? '').trim();
+  if (!value) return 'Paste a transaction signature.';
+  return SIGNATURE.test(value) ? null : 'A transaction signature is base58, 64 to 88 characters.';
+};
+
+const SOURCES = { own: 'Burned here', owner: 'Named by you', chain: 'Found on chain' };
+const FINAL_LABELS = { rejected: 'Rejected', failed: 'Failed', lapsed: 'Lapsed' };
+
+// One proof of GET /api/federation/records/burns/:cid as the proofs list shows it: whose burn and how much, its
+// state, why it counts or not, and where the server learned of it. `settings` are the burn settings.
+export const proofSummary = (proof, settings) => {
+  const source = SOURCES[proof.source] ?? 'Unknown source';
+  if (proof.state === 'verified') {
+    const amount = `${formatTokens(proof.amount)} ${tokenLabel(settings?.mint)}`;
+    const label = proof.endorsement
+      ? `Backing by ${shortKey(proof.burner)}: ${amount}`
+      : `Author's burn: ${amount}`;
+    let detail = 'Verified on chain; counts';
+    if (!proof.counts) {
+      if (settings && proof.network !== settings.network) {
+        detail = `Verified on ${proof.network}, not where burns count`;
+      } else if (proof.endorsement) {
+        detail = 'Verified, under the note minimum: shown, not counted';
+      } else {
+        detail = 'Verified for another mint: not counted';
+      }
+    }
+    return { label, tone: proof.counts ? 'success' : 'muted', detail, source };
+  }
+  if (proof.state === 'pending') {
+    return {
+      label: 'Pending',
+      tone: 'warning',
+      detail: proof.error || 'Waiting for its check on chain',
+      source,
+    };
+  }
+  return {
+    label: FINAL_LABELS[proof.state] ?? proof.state,
+    tone: 'muted',
+    detail: proof.error || '',
+    source,
+  };
+};
+
+// The toast after naming a transaction (POST .../proofs answers the proof): ok false for a rejection
+export const namedProofMessage = proof => {
+  if (proof.state === 'verified') {
+    if (!proof.counts) return { ok: true, text: 'Verified, but it does not count (see the list)' };
+    return {
+      ok: true,
+      text: proof.endorsement
+        ? 'Verified: a backing burn by another wallet'
+        : "Verified: the author's burn",
+    };
+  }
+  if (proof.state === 'pending') {
+    return { ok: true, text: `Pending: ${proof.error || 'it is checked again on the next run'}` };
+  }
+  return {
+    ok: false,
+    text: `${FINAL_LABELS[proof.state] ?? proof.state}: ${proof.error || 'no reason given'}`,
+  };
 };
 
 // Exactly what a burn will do, as the confirmation shows it
