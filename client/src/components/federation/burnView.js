@@ -1,5 +1,6 @@
-// Pure helpers behind record burns (ADR 0027): amounts, the burn badge of a record, the confirmation rows and the
-// burn settings check. No React here so node --test can import it.
+// Pure helpers behind record burns (ADR 0027): amounts, the burn badge of a record, its endorsements (burns by other
+// wallets backing it, ADR 0036), the confirmation rows and the burn settings check. No React here so node --test can
+// import it.
 
 export const CLAWED_MINT = 'ELusVXzUPHyAuPB3M7qemr2Y2KshiWnGXauK17XYpump';
 export const KINDS = ['publish', 'patch', 'invalidate', 'annotate'];
@@ -54,10 +55,34 @@ export const burnBadge = (weight, mint) => {
   return { tone: 'muted', label: 'Unburned', title: 'No verified burn for this record' };
 };
 
+// The endorsement badge of a record's burn weight: what other wallets burned to back it (ADR 0036), apart from the
+// author's burn. null when no wallet backed it (or the server sent no endorsements: an older server).
+export const endorsementBadge = (weight, mint) => {
+  const backing = weight?.endorsements;
+  if (!backing?.wallets) return null;
+  const wallets = `${backing.wallets} ${backing.wallets === 1 ? 'wallet' : 'wallets'}`;
+  return {
+    tone: 'muted',
+    label: `Backed ${formatTokens(backing.amount)} ${tokenLabel(mint)} by ${wallets}`,
+    title:
+      "Burned by other wallets to back this record, verified on chain. Backing orders records after their author's own burn; it never counts toward the author's minimum.",
+  };
+};
+
+// The wallets of this server a record by `author` can be backed from (GET burns/settings `wallet.addresses`), while
+// burning is on. None for a record a wallet here signed: that one is burned for as its author, never backed.
+export const backingWallets = (overview, author) => {
+  const addresses = overview?.wallet?.addresses;
+  if (overview?.settings?.burning !== true || !Array.isArray(addresses) || !author) return [];
+  if (addresses.some(a => a.publicKey === author)) return [];
+  return addresses;
+};
+
 // Exactly what a burn will do, as the confirmation shows it
 export const quoteRows = quote => {
   const token = tokenLabel(quote.mint);
   return [
+    ...(quote.backing ? [['Backing a record by', quote.author]] : []),
     ['Amount to burn', `${quote.amount} ${token}`],
     ['Token mint', quote.mint],
     ['From wallet', quote.wallet],

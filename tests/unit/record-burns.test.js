@@ -200,11 +200,59 @@ test('a proof the owner names is verified on chain; a wrong one is rejected for 
   assert.deepEqual(weight.txs, [TX])
 })
 
-test('a burn by another wallet than the record author does not count, even with the right memo', async (t) => {
+const THIRD = '7UX2i7SucgLMQcfZ75s3VXmZZY4YRUyJN9X1RgfMoDUi'
+// A burn of `amount` raw units for `cid` by `wallet`, signed by it alone
+const backingTx = (wallet, amount, cid = CID) => parsedTx({ instructions: [burnIx({ authority: wallet, amount }), memoIx(`void-burn:v1:${cid}`)], signers: [wallet] })
+const noBacking = { amount: 0, raw: '0', wallets: 0, txs: [] }
+
+test('a burn by another wallet is an endorsement: counted apart, never toward the author\'s amount or minimum', async (t) => {
+  const { burns, chain, dir } = setup(t)
+  chain.set(TX, backingTx(OTHER, '5000000000'))
+  const proof = await burns.addProof(CID, TX)
+  assert.equal(proof.state, 'verified')
+  assert.equal(proof.endorsement, true)
+  assert.equal(proof.burner, OTHER)
+  assert.equal(proof.counts, true)
+  const weight = await burns.getBurnWeight(CID)
+  assert.equal(weight.verified, false)
+  assert.equal(weight.amount, 0)
+  assert.equal(weight.raw, '0')
+  assert.deepEqual(weight.txs, [])
+  assert.equal(weight.meetsMinimum, false) // 5,000 by someone else does not meet the author's 1,000 minimum
+  assert.deepEqual(weight.endorsements, { amount: 5000, raw: '5000000000', wallets: 1, txs: [TX] })
+  assert.equal(ledgerLines(dir).at(-1).endorsement, true)
+  assert.equal(ledgerLines(dir).at(-1).burner, OTHER)
+})
+
+test('endorsements under the note minimum do not count; wallets counts distinct burners', async (t) => {
   const { burns, chain } = setup(t)
-  chain.set(TX, parsedTx({ instructions: [burnIx({ authority: OTHER }), memoIx(`void-burn:v1:${CID}`)], signers: [OTHER] }))
-  assert.equal((await burns.addProof(CID, TX)).state, 'rejected')
-  assert.equal((await burns.getBurnWeight(CID)).verified, false)
+  chain.set(sigOf('a'), backingTx(OTHER, '100000000')) // exactly the 100 note minimum
+  chain.set(sigOf('b'), backingTx(OTHER, '250000000'))
+  chain.set(sigOf('c'), backingTx(THIRD, '99999999')) // dust: verified, shown, not counted
+  chain.set(TX, parsedTx()) // the author's own burn
+  for (const sig of [sigOf('a'), sigOf('b'), sigOf('c'), TX]) assert.equal((await burns.addProof(CID, sig)).state, 'verified')
+  const { weight, proofs } = await burns.recordBurns(CID)
+  assert.equal(weight.amount, 1000)
+  assert.deepEqual(weight.txs, [TX])
+  assert.equal(weight.meetsMinimum, true)
+  assert.deepEqual(weight.endorsements, { amount: 350, raw: '350000000', wallets: 1, txs: [sigOf('a'), sigOf('b')] })
+  assert.equal(proofs.find((p) => p.tx === sigOf('c')).counts, false)
+  chain.set(sigOf('d'), backingTx(THIRD, '100000000'))
+  await burns.addProof(CID, sigOf('d'))
+  assert.equal((await burns.getBurnWeight(CID)).endorsements.wallets, 2)
+  // The floor follows the note minimum
+  await burns.updateSettings({ amounts: { annotate: '300' } })
+  assert.deepEqual((await burns.getBurnWeight(CID)).endorsements, noBacking)
+})
+
+test('a ledger written before endorsements reads every verified burn as the author\'s', async (t) => {
+  const { make, dir } = setup(t)
+  fs.mkdirSync(path.join(dir, 'records'), { recursive: true })
+  const line = { at: '2026-12-13T00:00:00.000Z', event: 'verified', cid: CID, tx: TX, raw: '1000000000', decimals: 6, burner: AUTHOR, slot: 1, blockTime: 1, network: 'mainnet-beta', mint: MINT }
+  fs.writeFileSync(path.join(dir, 'records', 'burns.jsonl'), `${JSON.stringify(line)}\n`)
+  const weight = await make().getBurnWeight(CID)
+  assert.equal(weight.amount, 1000)
+  assert.deepEqual(weight.endorsements, noBacking)
 })
 
 test('nothing is verified against an RPC on another network, and an unreadable RPC leaves a proof pending', async (t) => {
@@ -255,16 +303,19 @@ test('the ledger is read back by a new instance; a half-written line is skipped'
   assert.equal((await make().getBurnWeight(CID)).amount, 1500)
 })
 
-test('a chain scan finds the author\'s burn memos for held records only, and resumes where it stopped', async (t) => {
+test('a chain scan finds the wallet\'s burn memos for held records only, and resumes where it stopped', async (t) => {
   const { burns, rpc, chain, calls } = setup(t, { records: [{ cid: CID, kind: 'publish', author: AUTHOR }, { cid: CID2, kind: 'annotate', author: OTHER }] })
   chain.set(TX, parsedTx())
   rpc.signatures = [
     { signature: TX, memo: `[72] void-burn:v1:${CID}`, err: null },
-    // Names a record by someone else: not this author's to burn for
+    // Names a record by someone else: fetched as a possible endorsement, but the RPC does not serve it
     { signature: TX2, memo: `[72] void-burn:v1:${CID2}`, err: null },
+    // Names a record this server does not hold: never fetched
+    { signature: sigOf('unheld'), memo: '[72] void-burn:v1:bafkreibnoelefnzgwbcacyt4vh52ymxvzbjq7mmqhtcnwarfq4lzegsiqe', err: null },
     { signature: TX2.slice(0, -1) + 'b', memo: `[72] void-burn:v1:${CID}`, err: { InstructionError: [0, 'x'] } }
   ]
-  assert.deepEqual(await burns.discover(AUTHOR), { found: 1, scanned: 3, caughtUp: true })
+  assert.deepEqual(await burns.discover(AUTHOR), { found: 1, scanned: 4, caughtUp: true })
+  assert.deepEqual(calls.fetched, [TX, TX2])
   assert.equal(calls.signatures[0].commitment, 'finalized')
   assert.equal(calls.signatures[0].options.until, undefined)
   assert.equal((await burns.getBurnWeight(CID)).amount, 1000)
@@ -272,6 +323,20 @@ test('a chain scan finds the author\'s burn memos for held records only, and res
   await burns.discover(AUTHOR)
   assert.equal(calls.signatures[1].options.until, TX)
   await assert.rejects(burns.discover('x'), { status: 400 })
+})
+
+test('a chain scan of one author finds its endorsements of other held records; another wallet\'s burn in its list is not its own', async (t) => {
+  const { burns, rpc, chain, dir } = setup(t)
+  // OTHER, the author of CID2, backed AUTHOR's CID; THIRD's burn for CID shows up in OTHER's list too
+  chain.set(TX, backingTx(OTHER, '200000000'))
+  chain.set(TX2, backingTx(THIRD, '900000000'))
+  rpc.signatures = [{ signature: TX, memo: `void-burn:v1:${CID}`, err: null }, { signature: TX2, memo: `void-burn:v1:${CID}`, err: null }]
+  assert.deepEqual(await burns.discover(OTHER), { found: 1, scanned: 2, caughtUp: true })
+  const weight = await burns.getBurnWeight(CID)
+  assert.equal(weight.amount, 0)
+  assert.deepEqual(weight.endorsements, { amount: 200, raw: '200000000', wallets: 1, txs: [TX] })
+  // Only the scanned wallet's own burn is written down
+  assert.deepEqual(ledgerLines(dir).map((l) => [l.event, l.tx]), [['hint', TX], ['verified', TX]])
 })
 
 test('a chain scan and checks do nothing while verification is off', async (t) => {
@@ -341,8 +406,9 @@ test('reload() reads the ledger again after a restore appended lines to it', asy
 })
 
 const ledgerLines = (dir) => fs.readFileSync(path.join(dir, 'records', 'burns.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
-// A transaction that merely names the record: the author's address is in it, the burn is by someone else
-const junkTx = () => parsedTx({ instructions: [burnIx({ authority: OTHER }), memoIx(`void-burn:v1:${CID}`)], signers: [OTHER] })
+// A transaction that merely names the record: the author's address is in it, and nothing is burned (a burn whose
+// authority did not sign is no one's). A real burn by another wallet would be an endorsement, not junk.
+const junkTx = () => parsedTx({ instructions: [burnIx({ authority: AUTHOR }), memoIx(`void-burn:v1:${CID}`)], signers: [OTHER] })
 
 test('junk transactions that name a record cannot crowd out its real burn on a chain scan', async (t) => {
   const { burns, rpc, chain, calls, dir } = setup(t)
@@ -432,4 +498,53 @@ test('a burn passes the quoted network to the wallet, and answers with its signa
   assert.equal(result.tx, TX)
   assert.equal(result.state, 'pending')
   assert.deepEqual((await burns.getBurnWeight(CID)).pending, [TX])
+})
+
+// The wallet holds AUTHOR only: CID is this server's record, CID2 another author's (OTHER)
+test('backing another author\'s record: a quote from a wallet here, at least the note minimum, labelled as backing', async (t) => {
+  const { burns, calls } = setup(t)
+  await burns.updateSettings({ burning: true })
+  const quote = await burns.quote(CID2, { backer: AUTHOR })
+  assert.equal(quote.backing, true)
+  assert.equal(quote.author, OTHER)
+  assert.equal(quote.wallet, AUTHOR)
+  assert.equal(quote.amount, '100') // the note minimum, not the patch minimum of 250
+  assert.equal(quote.memo, `void-burn:v1:${CID2}`)
+  assert.equal(calls.burnContext, 1)
+  assert.equal((await burns.quote(CID)).backing, false)
+  await assert.rejects(burns.quote(CID2, { backer: AUTHOR, amount: '99' }), { status: 400, message: /Backing a record burns at least 100/ })
+  // Not from a wallet elsewhere, not for this server's own record, and an author burn is still only for own records
+  await assert.rejects(burns.quote(CID2, { backer: THIRD }), { status: 409, message: /wallet on this server/ })
+  await assert.rejects(burns.quote(CID, { backer: AUTHOR }), { status: 409, message: /as its author/ })
+  await assert.rejects(burns.quote(CID2, { backer: 'x' }), { status: 400 })
+  await assert.rejects(burns.quote(CID2), { status: 409, message: /back another author's record/ })
+})
+
+test('a backing burn is confirmed like any burn, written before sending, and verified as an endorsement', async (t) => {
+  const { burns, calls, chain, dir } = setup(t)
+  await burns.updateSettings({ burning: true })
+  const quote = await burns.quote(CID2, { backer: AUTHOR, amount: '150' })
+  await assert.rejects(burns.burn(CID2, { quoteId: quote.id, confirm: { ...confirmOf(quote), wallet: OTHER } }), { status: 400 })
+  const again = await burns.quote(CID2, { backer: AUTHOR, amount: '150' })
+  chain.set(TX, backingTx(AUTHOR, '150000000', CID2))
+  const result = await burns.burn(CID2, { quoteId: again.id, confirm: confirmOf(again) })
+  assert.equal(result.backing, true)
+  assert.equal(result.state, 'verified')
+  assert.equal(calls.burnWithMemo[0].owner, AUTHOR)
+  assert.equal(calls.burnWithMemo[0].memo, `void-burn:v1:${CID2}`)
+  const signed = calls.ledgerAtSend.trim().split('\n').map((l) => JSON.parse(l)).find((l) => l.event === 'signed')
+  assert.equal(signed.wallet, AUTHOR)
+  const weight = await burns.getBurnWeight(CID2)
+  assert.equal(weight.verified, false)
+  assert.deepEqual(weight.endorsements, { amount: 150, raw: '150000000', wallets: 1, txs: [TX] })
+  assert.equal(ledgerLines(dir).at(-1).endorsement, true)
+})
+
+test('the overview lists the wallet addresses a record can be backed from, none while the wallet is off', async (t) => {
+  const on = setup(t)
+  on.wallet.addresses = () => [{ publicKey: AUTHOR, label: 'Main' }]
+  assert.deepEqual((await on.burns.overview()).wallet, { available: true, reason: null, addresses: [{ publicKey: AUTHOR, label: 'Main' }] })
+  const off = setup(t, { walletMissing: 'The wallet feature is off, so nothing can be burned.' })
+  off.wallet.addresses = () => [{ publicKey: AUTHOR, label: 'Main' }]
+  assert.deepEqual((await off.burns.overview()).wallet.addresses, [])
 })

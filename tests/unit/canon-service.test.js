@@ -341,12 +341,15 @@ test('burn weights are summed exactly from raw amounts: no float drift, no preci
 
 test('burn weights come from the record burn ledger with no chain read, name their network, and decide nothing', async (t) => {
   const { createRecordBurns } = require('../../server/services/federation/records/record-burns')
-  const { AUTHOR, MINT, CID, CID2, TX, fakeStore } = require('./helpers/burn-fixtures')
+  const { AUTHOR, OTHER, MINT, CID, CID2, TX, TX2, fakeStore } = require('./helpers/burn-fixtures')
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canon-burns-'))
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
   fs.mkdirSync(path.join(dir, 'records'))
-  // A verified burn of 1,000 for CID, as the burn checks write it
-  fs.writeFileSync(path.join(dir, 'records', 'burns.jsonl'), `${JSON.stringify({ at: '2026-12-13T00:00:00.000Z', event: 'verified', cid: CID, tx: TX, raw: '1000000000', decimals: 6, burner: AUTHOR, slot: 1, blockTime: 1, network: 'mainnet-beta', mint: MINT })}\n`)
+  // A verified burn of 1,000 for CID, as the burn checks write it, and a 5,000 endorsement by another wallet, which
+  // canon weights never count (ADR 0036)
+  const verified = { at: '2026-12-13T00:00:00.000Z', event: 'verified', cid: CID, tx: TX, raw: '1000000000', decimals: 6, burner: AUTHOR, slot: 1, blockTime: 1, network: 'mainnet-beta', mint: MINT }
+  const endorsement = { ...verified, tx: TX2, raw: '5000000000', burner: OTHER, endorsement: true }
+  fs.writeFileSync(path.join(dir, 'records', 'burns.jsonl'), `${JSON.stringify(verified)}\n${JSON.stringify(endorsement)}\n`)
   const chainReads = []
   const read = (name) => async () => {
     chainReads.push(name)

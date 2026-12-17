@@ -1,19 +1,22 @@
 // Record burns (ADR 0027): burning $CLAWED for a published record, and finding and verifying the burns of the records
-// this server holds. A burn is an SPL token burn whose memo names the record's CID, signed by the record's author; the
-// transaction on chain is the proof, so nothing here trusts a peer or the owner's word about one (record-burn-format).
+// this server holds. A burn is an SPL token burn whose memo names the record's CID, signed by the wallet that burned;
+// the transaction on chain is the proof, so nothing here trusts a peer or the owner's word about one
+// (record-burn-format). The record's author's burns are its weight; burns by any other wallet are endorsements
+// (ADR 0036), counted apart and never instead of the author's.
 //
 // - Burning is real money. It is off until the owner turns it on, and every burn takes two calls: a quote that reads
 //   the wallet's network, the mint and the balance and names the exact amount, mint, wallet and network, then the
 //   burn itself, which must repeat those four values and spend the quote (single use, 2 minutes).
-// - Verification is read-only: transaction signatures (hints) come from this server's own burns, from the owner, and
-//   from the chain itself (the signatures of an author's wallet whose memo names a held record); each is checked
+// - Verification is read-only: transaction signatures (hints) come from this server's own burns (for its own records,
+//   and backing other authors' records), from the owner, and from the chain itself (the signatures of the wallet of an
+//   author of held records whose memo names any held record); each is checked
 //   against the finalized transaction through the token gate's RPC (time limits, no retries). A burn counts only on
 //   the configured network and mint.
 // - The ledger is data/federation/records/burns.jsonl, appended only: `hint`, `signed`, then one final `verified`,
 //   `rejected`, `failed` or `lapsed` per (record, transaction). Settings and the chain scan's place per author live in
 //   data/federation/record-burns.json.
-// - getBurnWeight(cid) answers { verified, amount, txs, ... } from the ledger alone, with no RPC: governance and the
-//   mirror's ranking read it.
+// - getBurnWeight(cid) answers { verified, amount, txs, ..., endorsements } from the ledger alone, with no RPC:
+//   governance and the mirror's ranking read it. Canon weights read the author's burn only.
 const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
@@ -126,11 +129,11 @@ const withTimeout = (promise, ms, message) => {
  * @param {object} deps
  * @param {object} deps.store the record store (entryByDigest, list)
  * @param {object} deps.rpc the read-only Solana RPC: getGenesisHash(), getParsedTransaction(sig, opts), getSignaturesForAddress(address, opts, commitment)
- * @param {object} deps.wallet holds(address), available() -> reason or null, burnContext({ owner, mint }), burnWithMemo({...})
+ * @param {object} deps.wallet holds(address), addresses() -> [{ publicKey, label }], available() -> reason or null, burnContext({ owner, mint }), burnWithMemo({...})
  */
 function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'records'), file = dataPath('federation', 'record-burns.json'), now = () => new Date(), log = console.log }) {
   const ledgerFile = path.join(dir, 'burns.jsonl')
-  const proofs = new Map() // `${cid} ${tx}` -> { cid, tx, state, firstAt, at, source?, raw?, burner?, slot?, blockTime?, network?, mint?, error? }
+  const proofs = new Map() // `${cid} ${tx}` -> { cid, tx, state, firstAt, at, source?, wallet?, raw?, burner?, endorsement?, slot?, blockTime?, network?, mint?, error? }
   const byCid = new Map() // cid -> Set of keys
   const transient = new Map() // key -> the last reason a pending proof could not be checked (not written down)
   const quotes = createTtlCache({ maxSize: 100, now: () => now().getTime() })
@@ -162,7 +165,7 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
     } else if (line.event === 'hint') {
       next = { ...base, source: base.source ?? line.source }
     } else if (line.event === 'verified') {
-      next = { ...base, state: 'verified', raw: line.raw, decimals: line.decimals, burner: line.burner, slot: line.slot ?? null, blockTime: line.blockTime ?? null, network: line.network, mint: line.mint }
+      next = { ...base, state: 'verified', raw: line.raw, decimals: line.decimals, burner: line.burner, endorsement: line.endorsement === true, slot: line.slot ?? null, blockTime: line.blockTime ?? null, network: line.network, mint: line.mint }
     } else if (FINAL.has(line.event)) {
       next = { ...base, state: line.event, error: typeof line.reason === 'string' ? line.reason : null, network: line.network ?? null }
     } else return
@@ -247,6 +250,12 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
       return null
     }))
 
+  // Whether a verified proof counts: on the configured network and mint, and an endorsement at least the floor (the
+  // note minimum: dust does not back a record)
+  const onChain = (proof, settings) => proof.state === 'verified' && proof.network === settings.network && proof.mint === settings.mint
+  const endorsementFloor = (settings) => toRaw(settings.amounts.annotate, settings.decimals)
+  const counts = (proof, settings) => onChain(proof, settings) && (!proof.endorsement || BigInt(proof.raw) >= endorsementFloor(settings))
+
   // A proof the ledger holds, as the API shows it
   const proofView = (proof, settings) => ({
     tx: proof.tx,
@@ -256,9 +265,10 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
     ...(proof.state === 'verified' && {
       amount: toWhole(proof.raw, proof.decimals),
       burner: proof.burner,
+      endorsement: proof.endorsement,
       blockTime: proof.blockTime,
       network: proof.network,
-      counts: proof.network === settings.network && proof.mint === settings.mint
+      counts: counts(proof, settings)
     }),
     ...(proof.error && { error: proof.error }),
     ...(proof.state === 'pending' && transient.has(keyOf(proof.cid, proof.tx)) && { error: transient.get(keyOf(proof.cid, proof.tx)) }),
@@ -269,10 +279,17 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
     let raw = 0n
     const txs = []
     const pending = []
+    const backing = { raw: 0n, wallets: new Set(), txs: [] }
     for (const key of byCid.get(cid) ?? []) {
       const proof = proofs.get(key)
       if (proof.state === 'pending') pending.push(proof.tx)
-      if (proof.state !== 'verified' || proof.network !== settings.network || proof.mint !== settings.mint) continue
+      if (!counts(proof, settings)) continue
+      if (proof.endorsement) {
+        backing.raw += BigInt(proof.raw)
+        backing.wallets.add(proof.burner)
+        backing.txs.push(proof.tx)
+        continue
+      }
       raw += BigInt(proof.raw)
       txs.push(proof.tx)
     }
@@ -287,14 +304,20 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
       pending,
       minimum,
       meetsMinimum: raw > 0n && minimum !== null && raw >= toRaw(settings.amounts[kind], settings.decimals),
-      network: settings.network
+      network: settings.network,
+      // Burns by other wallets (ADR 0036): apart from the author's, each at least the note minimum. They order records
+      // after the author's burn and never make a record meet its minimum.
+      endorsements: { amount: toWhole(backing.raw, settings.decimals), raw: backing.raw.toString(), wallets: backing.wallets.size, txs: backing.txs }
     }
   }
 
   /**
    * The verified burn weight of a record, from the ledger alone (no RPC): { verified, amount (whole tokens), raw,
-   * decimals (of the mint, so raw / 10^decimals is the exact amount), txs (verified transaction signatures), pending, minimum, meetsMinimum, network }. Only burns on the configured
-   * network and mint count. A record this server does not hold has no kind, so no minimum.
+   * decimals (of the mint, so raw / 10^decimals is the exact amount), txs (verified transaction signatures), pending,
+   * minimum, meetsMinimum, network, endorsements }. Everything but `endorsements` is the author's burn alone;
+   * `endorsements` is { amount, raw, wallets (distinct burners), txs } of the burns by other wallets, each at least the
+   * note minimum. Only burns on the configured network and mint count. A record this server does not hold has no
+   * kind, so no minimum.
    */
   const getBurnWeight = async (cid) => {
     await load()
@@ -321,11 +344,18 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
     return true
   }
 
-  // A finalized transaction checked for a burn of `entry` (record-burn-format): the verified ledger line, or the reason
-  const verifiedLine = (cid, tx, parsed, entry, settings, network) => {
-    const result = burnOfTransaction(parsed, { cid, author: entry.author, mint: settings.mint, decimals: settings.decimals })
+  // A finalized transaction checked for a burn of `entry` (record-burn-format): the verified ledger line, or the
+  // reason. `burner` is the wallet expected to have burned when one is known (a chain scan's, this server's own).
+  const verifiedLine = (cid, tx, parsed, entry, settings, network, burner = null) => {
+    const result = burnOfTransaction(parsed, { cid, author: entry.author, burner, mint: settings.mint, decimals: settings.decimals })
     if (!result.ok) return { error: result.error }
-    return { line: { event: 'verified', cid, tx, raw: result.raw.toString(), decimals: settings.decimals, burner: entry.author, slot: result.slot, blockTime: result.blockTime, network, mint: settings.mint } }
+    return {
+      line: {
+        event: 'verified', cid, tx, raw: result.raw.toString(), decimals: settings.decimals, burner: result.burner,
+        ...(result.endorsement && { endorsement: true }),
+        slot: result.slot, blockTime: result.blockTime, network, mint: settings.mint
+      }
+    }
   }
   const fetchFinalized = (tx) => Promise.resolve()
     .then(() => rpc.getParsedTransaction(tx, { commitment: 'finalized', maxSupportedTransactionVersion: 0 }))
@@ -374,13 +404,13 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
       transient.set(key, 'Not finalized on chain yet')
       return 'pending'
     }
-    const checked = verifiedLine(cid, tx, fetched.parsed, entry, settings, network)
+    const checked = verifiedLine(cid, tx, fetched.parsed, entry, settings, network, proof.wallet ?? null)
     if (checked.error) {
       await append({ event: 'rejected', cid, tx, reason: checked.error, network })
       return 'rejected'
     }
     await append(checked.line)
-    log(`🔥 Record burn verified: ${toWhole(checked.line.raw, settings.decimals)} for ${cid}`)
+    log(`🔥 Record ${checked.line.endorsement ? 'endorsement' : 'burn'} verified: ${toWhole(checked.line.raw, settings.decimals)} for ${cid}`)
     return 'verified'
   }
   const verify = (cid, tx) => {
@@ -421,9 +451,10 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
 
   /**
    * Read the chain for burns by `author`: the finalized signatures of the author's wallet, newest first, down to where
-   * the last complete scan began. Each whose memo names a record by that author this server holds is fetched and
-   * checked; only a real burn is written down (as a `chain` hint and its `verified` line), so transactions that merely
-   * name a record leave no trace and cannot crowd out its burn. One scan reads at most MAX_SIGNATURE_PAGES pages and
+   * the last complete scan began. Each whose memo names a record this server holds is fetched and checked: a burn by
+   * that wallet for its own record, or for another author's (an endorsement, ADR 0036). Only a real burn by that
+   * wallet is written down (as a `chain` hint and its `verified` line), so transactions that merely name a record
+   * leave no trace and cannot crowd out its burn. One scan reads at most MAX_SIGNATURE_PAGES pages and
    * fetches at most MAX_FETCHES_PER_SCAN transactions; when it stops early (or the RPC fails) it keeps its place, and
    * the next scan resumes from there, so an older burn under many newer transactions is still reached. The scan's
    * starting point moves only once it has caught up. Resolves { found, scanned, caughtUp }.
@@ -455,7 +486,7 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
         const known = proofs.get(key)
         if (known && known.state !== 'pending') continue
         const held = await heldRecord(cid)
-        if (held?.author !== author) continue
+        if (!held) continue
         if (fetches === 0) return false
         fetches--
         if (known) {
@@ -465,11 +496,11 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
         const fetched = await fetchFinalized(entry.signature)
         if (fetched.err) return false
         if (!fetched.parsed) continue // finalized but not served (a pruned RPC): the owner can still name it
-        const checked = verifiedLine(cid, entry.signature, fetched.parsed, held, settings, network)
+        const checked = verifiedLine(cid, entry.signature, fetched.parsed, held, settings, network, author)
         if (checked.error) continue
         await append({ event: 'hint', cid, tx: entry.signature, source: 'chain' })
         await append(checked.line)
-        log(`🔥 Record burn found on chain: ${toWhole(checked.line.raw, settings.decimals)} for ${cid}`)
+        log(`🔥 Record ${checked.line.endorsement ? 'endorsement' : 'burn'} found on chain: ${toWhole(checked.line.raw, settings.decimals)} for ${cid}`)
         found++
       }
       return true
@@ -520,33 +551,45 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
     return state.settings
   }
 
-  // What the burn routes need before anything is read from the wallet: burning on, the wallet usable, the record held
-  // and signed by a wallet on this server
-  const burnable = async (cid) => {
+  // What the burn routes need before anything is read from the wallet: burning on, the wallet usable, the record held,
+  // and either signed by a wallet on this server (an author burn) or, with `backer`, another author's record backed
+  // from a wallet on this server (an endorsement, ADR 0036). Resolves { settings, entry, burner }.
+  const burnable = async (cid, backer) => {
     const { settings } = await readState()
     if (!settings.burning) throw new HttpError(409, BURNING_OFF)
     const missing = wallet.available()
     if (missing) throw new HttpError(409, missing)
     const entry = await requireHeld(cid)
-    if (!wallet.holds(entry.author)) throw new HttpError(409, 'Only a record signed by a wallet on this server can be burned for')
-    return { settings, entry }
+    if (backer === undefined || backer === null || backer === '') {
+      if (!wallet.holds(entry.author)) throw new HttpError(409, 'Only a record signed by a wallet on this server can be burned for; back another author\'s record from one of your wallets instead')
+      return { settings, entry, burner: entry.author }
+    }
+    if (typeof backer !== 'string' || !BASE58_KEY.test(backer)) throw new HttpError(400, 'backer must be the base58 address of a wallet on this server')
+    if (wallet.holds(entry.author)) throw new HttpError(409, 'This record was signed by a wallet on this server: burn for it as its author, not as a backer')
+    if (!wallet.holds(backer)) throw new HttpError(409, 'Back a record only from a wallet on this server')
+    return { settings, entry, burner: backer }
   }
 
   /**
-   * The exact burn the owner is asked to confirm. 409 when burning is off, the record is not this server's, the
-   * wallet's RPC is on another network than burns count on, or the wallet holds too little.
+   * The exact burn the owner is asked to confirm. With `backer`, the burn backs another author's record from that
+   * wallet of this server (an endorsement, at least the note minimum, ADR 0036). 409 when burning is off, the record
+   * is not this server's (or, backing, is), the wallet's RPC is on another network than burns count on, or the wallet
+   * holds too little.
    */
-  const quote = async (cid, { amount } = {}) => {
+  const quote = async (cid, { amount, backer } = {}) => {
     await load()
-    const { settings, entry } = await burnable(cid)
-    const minimum = settings.amounts[entry.kind]
+    const { settings, entry, burner } = await burnable(cid, backer)
+    const backing = burner !== entry.author
+    const minimum = backing ? settings.amounts.annotate : settings.amounts[entry.kind]
     const chosen = amount === undefined || amount === null || amount === '' ? minimum : amountText(amount)
     if (typeof chosen !== 'string' || !AMOUNT.test(chosen)) throw new HttpError(400, 'amount must be a positive number')
     if (fractionDigits(chosen) > settings.decimals) throw new HttpError(400, `amount has at most ${settings.decimals} decimal places`)
     const amountRaw = toRaw(chosen, settings.decimals)
-    if (amountRaw < toRaw(minimum, settings.decimals)) throw new HttpError(400, `A ${entry.kind} record burns at least ${minimum}`)
+    if (amountRaw < toRaw(minimum, settings.decimals)) {
+      throw new HttpError(400, backing ? `Backing a record burns at least ${minimum}; less does not count` : `A ${entry.kind} record burns at least ${minimum}`)
+    }
     if (amountRaw > MAX_BURN * 10n ** BigInt(settings.decimals)) throw new HttpError(400, `One burn is at most ${MAX_BURN}`)
-    const context = await withTimeout(wallet.burnContext({ owner: entry.author, mint: settings.mint }), RPC_TIMEOUT_MS, 'The wallet\'s Solana RPC did not answer in time')
+    const context = await withTimeout(wallet.burnContext({ owner: burner, mint: settings.mint }), RPC_TIMEOUT_MS, 'The wallet\'s Solana RPC did not answer in time')
       .catch((err) => {
         if (err instanceof HttpError) throw err
         log(`⚠️ Record burn quote: the wallet RPC could not be read (${err?.code || err?.name || 'error'})`)
@@ -566,7 +609,10 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
       amountRaw: amountRaw.toString(),
       decimals: settings.decimals,
       mint: settings.mint,
-      wallet: entry.author,
+      wallet: burner,
+      // Backing someone else's record: the wallet burns for a record it did not sign, by `author`
+      backing,
+      author: entry.author,
       network,
       memo: burnMemo(cid),
       balance: toWhole(context.balanceRaw, settings.decimals),
@@ -596,10 +642,10 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
   const burnNow = async (cid, { quoteId, confirm } = {}) => {
     await load()
     const offer = await takeQuote(quoteId, cid)
-    const { settings, entry } = await burnable(cid)
+    const { settings, burner } = await burnable(cid, offer.backing ? offer.wallet : undefined)
     const same = isPlainObject(confirm) && ['amount', 'mint', 'wallet', 'network'].every((k) => confirm[k] === offer[k])
     if (!same) throw new HttpError(400, 'The confirmation does not match the quote: confirm the exact amount, mint, wallet and network')
-    if (offer.mint !== settings.mint || offer.network !== settings.network || offer.wallet !== entry.author) {
+    if (offer.mint !== settings.mint || offer.network !== settings.network || offer.wallet !== burner) {
       throw new HttpError(409, 'The burn settings changed since the quote; ask for a new one')
     }
     const { signature, state } = await wallet.burnWithMemo({
@@ -612,7 +658,7 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
       genesisHash: offer.genesisHash,
       onSigned: (tx) => append({ event: 'signed', cid, tx, wallet: offer.wallet, amountRaw: offer.amountRaw })
     })
-    log(`🔥 Record burn sent for ${cid}: ${offer.amount} (${state})`)
+    log(`🔥 Record ${offer.backing ? 'backing burn' : 'burn'} sent for ${cid}: ${offer.amount} (${state})`)
     // From here the transaction may be on chain: answer with its signature whatever happens, so the owner can check it
     // rather than burn again. A check that cannot be written now is made by the next scheduled run.
     const settle = state === 'failed'
@@ -620,7 +666,7 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
       : verify(cid, signature)
     await Promise.resolve(settle).catch((err) => log(`⚠️ Record burn ${signature} could not be checked yet (${err?.code || err?.name || 'error'})`))
     const proof = proofs.get(keyOf(cid, signature))
-    return { tx: signature, state: proof?.state ?? 'pending', sent: state, explorerUrl: explorerUrl(signature, offer.network), amount: offer.amount }
+    return { tx: signature, state: proof?.state ?? 'pending', sent: state, explorerUrl: explorerUrl(signature, offer.network), amount: offer.amount, backing: offer.backing }
   }
   const burn = (cid, options) => {
     const run = burning.then(() => burnNow(cid, options))
@@ -650,7 +696,8 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
     return { cid, kind: entry.kind, author: entry.author, weight: weightOf(cid, settings, entry.kind), proofs: list }
   }
 
-  // The settings and what the read-only RPC is on, for the settings card
+  // The settings, what the read-only RPC is on, and the wallets of this server a record can be backed from (public
+  // addresses only), for the settings card and the burn dialogs
   const overview = async () => {
     const settings = await getSettings()
     const network = settings.verify ? await rpcNetwork() : null
@@ -658,7 +705,7 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
     return {
       settings,
       rpc: { network, matches: network === settings.network },
-      wallet: { available: !walletMissing, reason: walletMissing || null }
+      wallet: { available: !walletMissing, reason: walletMissing || null, addresses: walletMissing ? [] : (wallet.addresses?.() ?? []) }
     }
   }
 
@@ -732,6 +779,7 @@ const getRecordBurns = () => {
     },
     wallet: {
       holds: (address) => walletService.getWalletGroups().some((group) => group.addresses.some((a) => a.publicKey === address)),
+      addresses: () => walletService.getWalletGroups().flatMap((group) => group.addresses.map((a) => ({ publicKey: a.publicKey, label: a.label || group.name || null }))),
       available: () => (getFeatureRegistry().isEnabled('wallet') ? null : 'The wallet feature is off, so nothing can be burned.'),
       burnContext: walletService.burnContext,
       burnWithMemo: walletService.burnWithMemo
