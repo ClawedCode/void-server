@@ -26,6 +26,23 @@ export const formatTokenText = text => {
   return `${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${frac ? `.${frac}` : ''}`;
 };
 
+// The exact decimal text of a raw amount (a string of raw units) with `decimals`: '1250500000', 6 -> '1250.5'.
+// BigInt all the way, so amounts above 2^53 keep every digit; null when the values are not an amount.
+export const rawToText = (raw, decimals) => {
+  if (
+    typeof raw !== 'string' ||
+    !/^\d+$/.test(raw) ||
+    !Number.isInteger(decimals) ||
+    decimals < 0
+  ) {
+    return null;
+  }
+  const unit = 10n ** BigInt(decimals);
+  const value = BigInt(raw);
+  const frac = (value % unit).toString().padStart(decimals, '0').replace(/0+$/, '');
+  return `${value / unit}${frac ? `.${frac}` : ''}`;
+};
+
 // What the burned token is called: $CLAWED for its mint, else a short form of the mint
 export const tokenLabel = mint =>
   !mint || mint === CLAWED_MINT ? '$CLAWED' : `tokens of ${mint.slice(0, 4)}…${mint.slice(-4)}`;
@@ -97,7 +114,8 @@ const FINAL_LABELS = { rejected: 'Rejected', failed: 'Failed', lapsed: 'Lapsed' 
 export const proofSummary = (proof, settings) => {
   const source = SOURCES[proof.source] ?? 'Unknown source';
   if (proof.state === 'verified') {
-    const amount = `${formatTokens(proof.amount)} ${tokenLabel(settings?.mint)}`;
+    const exact = rawToText(proof.raw, proof.decimals);
+    const amount = `${exact === null ? formatTokens(proof.amount) : formatTokenText(exact)} ${tokenLabel(settings?.mint)}`;
     const label = proof.endorsement
       ? `Backing by ${shortKey(proof.burner)}: ${amount}`
       : `Author's burn: ${amount}`;

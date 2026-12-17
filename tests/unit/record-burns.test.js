@@ -213,6 +213,8 @@ test('a burn by another wallet is an endorsement: counted apart, never toward th
   assert.equal(proof.endorsement, true)
   assert.equal(proof.burner, OTHER)
   assert.equal(proof.counts, true)
+  assert.equal(proof.raw, '5000000000')
+  assert.equal(proof.decimals, 6)
   const weight = await burns.getBurnWeight(CID)
   assert.equal(weight.verified, false)
   assert.equal(weight.amount, 0)

@@ -133,9 +133,9 @@ test('a transaction signature is checked before it is named', async () => {
 test('each burn proof says whose burn it is, its state and why it does or does not count', async () => {
   const { proofSummary } = await load()
   const settings = { network: 'mainnet-beta', mint: MINT }
-  const verified = { tx: 't', state: 'verified', source: 'chain', amount: 1000, burner: 'GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB', endorsement: false, network: 'mainnet-beta', counts: true }
+  const verified = { tx: 't', state: 'verified', source: 'chain', amount: 1000, raw: '1000000000', decimals: 6, burner: 'GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB', endorsement: false, network: 'mainnet-beta', counts: true }
   assert.deepEqual(proofSummary(verified, settings), { label: "Author's burn: 1,000 $CLAWED", tone: 'success', detail: 'Verified on chain; counts', source: 'Found on chain' })
-  const backed = proofSummary({ ...verified, source: 'owner', amount: 150, endorsement: true }, settings)
+  const backed = proofSummary({ ...verified, source: 'owner', amount: 150, raw: '150000000', endorsement: true }, settings)
   assert.equal(backed.label, 'Backing by GmaD…AEGB: 150 $CLAWED')
   assert.equal(backed.source, 'Named by you')
   assert.equal(proofSummary({ ...verified, endorsement: true, counts: false }, settings).detail, 'Verified, under the note minimum: shown, not counted')
@@ -156,4 +156,21 @@ test('naming a proof answers with what became of it', async () => {
   assert.deepEqual(namedProofMessage({ state: 'rejected', error: 'no void-burn memo' }), { ok: false, text: 'Rejected: no void-burn memo' })
   assert.deepEqual(namedProofMessage({ state: 'pending', error: 'Not finalized on chain yet' }), { ok: true, text: 'Pending: Not finalized on chain yet' })
   assert.deepEqual(namedProofMessage({ state: 'pending' }), { ok: true, text: 'Pending: it is checked again on the next run' })
+})
+
+test('a proof shows its exact amount from raw units: every decimal, and digits beyond 2^53', async () => {
+  const { proofSummary, rawToText } = await load()
+  const settings = { network: 'mainnet-beta', mint: MINT }
+  const proof = (raw, amount) => ({ tx: 't', state: 'verified', source: 'chain', amount, raw, decimals: 6, burner: 'W', endorsement: false, network: 'mainnet-beta', counts: true })
+  assert.equal(rawToText('1250000001', 6), '1250.000001')
+  assert.equal(proofSummary(proof('1250000001', 1250.000001), settings).label, "Author's burn: 1,250.000001 $CLAWED")
+  // 9007199254740993.100001 tokens: a float would show 9,007,199,254,740,992
+  const big = '9007199254740993100001'
+  assert.equal(rawToText(big, 6), '9007199254740993.100001')
+  assert.equal(proofSummary(proof(big, Number(big) / 1e6), settings).label, "Author's burn: 9,007,199,254,740,993.100001 $CLAWED")
+  assert.equal(rawToText('100000000', 6), '100')
+  assert.equal(rawToText('5', 0), '5')
+  // An older server sends no raw: the number is shown
+  assert.equal(proofSummary({ ...proof(undefined, 1000), raw: undefined }, settings).label, "Author's burn: 1,000 $CLAWED")
+  assert.equal(rawToText('1.5', 6), null)
 })
