@@ -40,6 +40,7 @@ const SEALED_SEND_TIMEOUT_MS = 15000
 // envelope was handed to the peer, so only then (or with no answer, or a code not listed) may it have arrived.
 const SEALED_REFUSALS = Object.freeze({
   NOT_REGISTERED: 'not-registered', // the sender has not registered on this connection
+  RATE_LIMITED: 'rate-limited', // the sender is over the hub's limit of sealed messages
   TOO_LARGE: 'too-large', // the request is over MAX_SEALED_BYTES
   TARGET_OFFLINE: 'target-offline', // no server registered as `to` is connected
   TARGET_UNSUPPORTED: 'target-unsupported', // `to` did not list `sealed` in its relayFeatures

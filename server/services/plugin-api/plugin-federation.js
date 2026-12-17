@@ -101,6 +101,7 @@ function readAnswer (service, serverId, requestNonce, data, transport) {
 const RELAY_CODES = {
   'relay-down': 'unreachable',
   'relay-unsupported': 'relay-unsupported',
+  'relay-rate-limited': 'rate-limited',
   'too-large': 'too-large',
   invalid: 'invalid',
   'peer-offline': 'unreachable',

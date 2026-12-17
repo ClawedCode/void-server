@@ -65,6 +65,7 @@ const NO_ANSWER = Object.freeze({ success: false, error: 'No answer from the rel
 // any other refusal may come after (see SEALED_REFUSALS)
 const SEALED_NOT_DELIVERED = {
   [SEALED_REFUSALS.NOT_REGISTERED]: 'relay-down',
+  [SEALED_REFUSALS.RATE_LIMITED]: 'relay-rate-limited',
   [SEALED_REFUSALS.TOO_LARGE]: 'too-large',
   [SEALED_REFUSALS.TARGET_OFFLINE]: 'peer-offline',
   [SEALED_REFUSALS.TARGET_UNSUPPORTED]: 'peer-unsupported'
@@ -454,6 +455,7 @@ class RelayClient extends EventEmitter {
    * waits past timeoutMs and leaves nothing waiting after it. Nothing reached the peer for:
    *   relay-down         not connected and signed in (or registered) to the hub
    *   relay-unsupported  the hub did not list the `sealed` feature (an older hub): nothing is emitted
+   *   relay-rate-limited the hub is holding this server to its limit of sealed messages: send again later
    *   too-large          the envelope is over MAX_SEALED_BYTES as JSON
    *   invalid            no peer or no envelope
    *   peer-offline       the hub has no connected server registered as `to`

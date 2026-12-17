@@ -225,6 +225,7 @@ whether each connection listed `sealed` in its `relayFeatures`. For each request
 | Refusal code (`SEALED_REFUSALS`) | When | Delivered? |
 |------|------|------|
 | `not-registered` | The sender has not registered on this connection | No |
+| `rate-limited` | The sender is over the hub's own limit of sealed messages (the hub sets it) | No |
 | `too-large` | `envelope` is over `MAX_SEALED_BYTES` (64 KiB) as JSON | No |
 | `target-offline` | No connected server is registered as `to` | No |
 | `target-unsupported` | `to` did not list `sealed` in its `relayFeatures` (an older server, which has no listener and would never answer) | No |
@@ -246,6 +247,7 @@ acknowledgement too. It resolves `{ ok: true, answer }` or `{ ok: false, code, e
 |------|------|------|
 | `relay-down` | Not connected and signed in, or the hub says this server is not registered | No |
 | `relay-unsupported` | The hub did not list `sealed`: nothing was sent | No |
+| `relay-rate-limited` | `rate-limited`: send again later | No |
 | `too-large` | The envelope is over `MAX_SEALED_BYTES` as JSON | No |
 | `invalid` | No peer or no envelope | No |
 | `peer-offline` | `target-offline` | No |
