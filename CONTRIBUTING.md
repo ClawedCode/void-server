@@ -90,6 +90,8 @@ Releases are managed by maintainers:
 4. Version tagged (`git tag v0.x.x`; an annotated tag with a `BREAKING:` line when [UPGRADING.md](UPGRADING.md) gained an entry) and pushed with `git push origin main --tags`
 5. The tag runs `.github/workflows/docker.yml`: unit and boot smoke tests, then it builds and smoke-tests the Docker image, pushes it and creates the GitHub release with notes generated from the merged pull requests. To exercise the image build without publishing, run that workflow manually (its `dry_run` input defaults to on)
 
+The `@clawedcode/federation-bootstrap` package in `packages/federation-bootstrap/` is released on its own: a `federation-bootstrap-v<version>` tag runs `.github/workflows/publish-federation-bootstrap.yml`, which tests it, checks the tag and the tarball and publishes it to npm with provenance (a manual run is a dry run). The steps are in the [package README](packages/federation-bootstrap/README.md#publishing-maintainers).
+
 ## Questions?
 
 Open an issue for questions or suggestions. Planned work and known gaps are tracked as [issues](https://github.com/ClawedCode/void-server/issues).

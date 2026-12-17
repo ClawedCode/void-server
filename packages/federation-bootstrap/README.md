@@ -278,21 +278,36 @@ major version, and void-server's tests pin it with vectors made by void-server's
 
 ## Publishing (maintainers)
 
-Publishing is a manual step for the package's owner; CI never publishes. From a clean `main`:
+Releases are published from CI with [npm provenance](https://docs.npmjs.com/generating-provenance-statements),
+never from a laptop, so anyone can check that a tarball was built from this repository at a tagged
+commit: the package page on npm links the commit and the workflow run, and `npm audit signatures`
+verifies the attestation in a project that installs it.
+
+`.github/workflows/publish-federation-bootstrap.yml` runs on a `federation-bootstrap-v<version>` tag push:
+the package's tests, the workspace package guard, a check that the tag names the version in
+`package.json`, a check that `npm pack --dry-run` holds only `src/`, `README.md`, `LICENSE` and
+`package.json` (`scripts/check-package-release.js`) and a check that the tagged commit is on `main`,
+then `npm publish --provenance --access public`.
+It publishes with the `NPM_TOKEN` repository secret (an npm token from an account that may publish to
+the `@clawedcode` scope) and fails with a clear message when that secret is missing. A manual run
+(Actions > Publish federation-bootstrap > Run workflow) does every step except the publish.
+
+To release a version:
+
+1. Bump `version` here and the `@clawedcode/federation-bootstrap` dependency in the root
+   `package.json` to the same value, run `npm install` at the root (the lockfile records the link), and
+   merge that to `main` through a PR. `tests/unit/guards/workspace-packages.test.js` fails when the
+   two versions differ. void-server always runs the copy in its repository, never the one on npm.
+2. From the merged `main`, tag and push (a plain tag, not an annotated one; it is not a void-server
+   release and the self-updater does not read it):
 
 ```bash
-cd packages/federation-bootstrap
-npm test                        # also covered by npm run test:unit at the repository root
-npm pack --dry-run              # lists exactly what will be published: src/, README.md, LICENSE, package.json
-npm login                       # an account that may publish to the @clawedcode scope
-npm publish --access public     # first publish of a scoped package must be public
 git tag federation-bootstrap-v0.1.0 && git push origin federation-bootstrap-v0.1.0
 ```
 
-For a new version: bump `version` here and the `@clawedcode/federation-bootstrap` dependency in the
-root `package.json` to the same value, run `npm install` at the root (the lockfile records the link),
-and commit both before publishing. void-server always runs the copy in its repository, never the one
-on npm; `tests/unit/guards/workspace-packages.test.js` fails when the two versions differ.
+To check a release locally before tagging: `npm test` and `npm pack --dry-run` here, or
+`node scripts/check-package-release.js packages/federation-bootstrap federation-bootstrap-v0.1.0` at the
+root.
 
 ## License
 
