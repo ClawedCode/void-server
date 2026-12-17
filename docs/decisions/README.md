@@ -30,7 +30,7 @@ Decisions the project has already made, with the reasons and what follows from t
 | [0024](0024-federation-bootstrap-package.md) | The federation protocol is one package (`@clawedcode/federation-bootstrap`), and void-server runs on it | Accepted |
 | [0025](0025-chat-retries-reasoning-and-local-voice.md) | Chat: retries are branches, reasoning is kept apart, voice stays on the device | Accepted |
 | [0026](0026-memory-visualization-on-the-owners-machine.md) | Memory visualization is computed on the owner's machine, bounded, and read-only | Accepted |
-| [0027](0027-record-burns.md) | Record burns: an on-chain SPL burn bound to a record's CID by its memo | Accepted |
+| [0027](0027-record-burns.md) | Record burns: an on-chain SPL burn bound to a record's CID by its memo | Accepted (amended by 0036) |
 | [0028](0028-canons-govern-published-records.md) | Canons: signed curation lists govern published records; servers subscribe, local memory wins | Accepted |
 | [0029](0029-reference-knowledge-in-the-plugins-own-memory-scope.md) | Reference knowledge lives in the plugin's own memory scope, fetched through an SSRF-safe web capability, append-only | Accepted |
 | [0031](0031-federation-chat-plugin.md) | Peer chat is a plugin on a sealed-message capability, without engagement mechanics | Accepted |
@@ -38,6 +38,7 @@ Decisions the project has already made, with the reasons and what follows from t
 | [0033](0033-own-plugin-statements-pinned-on-ipfs.md) | The owner's own plugin statements are pinned on IPFS, and on Pinata by CID | Accepted |
 | [0034](0034-calendar-subscriptions-are-a-read-only-layer-behind-a-secret-address.md) | Calendar subscriptions are a read-only layer, fetched on the owner's say, behind an address kept as a secret | Accepted |
 | [0035](0035-knowledge-sources-refresh-on-an-opt-in-schedule.md) | Knowledge sources refresh on an opt-in, per-source schedule through one bounded job | Accepted |
+| [0036](0036-record-burn-endorsements.md) | Record burn endorsements: other wallets' burns count apart from the author's, never instead of it | Accepted (amends 0027) |
 
 ## Writing a new record
 

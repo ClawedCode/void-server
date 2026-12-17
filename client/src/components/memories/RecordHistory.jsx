@@ -230,6 +230,7 @@ const RecordHistory = ({ root, open, onClose, onChanged, status }) => {
       weight={history.burns?.[cid]}
       burns={burns}
       canBurn={author === me}
+      author={author}
       onChanged={load}
     />
   );

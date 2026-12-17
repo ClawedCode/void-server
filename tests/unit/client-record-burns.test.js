@@ -89,3 +89,33 @@ test('an inbox record item whose burn waits to be finalized shows Burn pending, 
   const both = { mint: MINT, weights: { bafk1: weight({ verified: true, amount: 1000, meetsMinimum: true, pending: ['tx2'] }) } }
   assert.equal(inboxBurnBadge({ kind: 'record', source: { cid: 'bafk1' } }, both).label, 'Burned 1,000 $CLAWED')
 })
+
+test('backing by other wallets has its own badge, apart from the author\'s burn (ADR 0036)', async () => {
+  const { endorsementBadge, burnBadge } = await load()
+  const backed = weight({ endorsements: { amount: 350, raw: '350000000', wallets: 2, txs: ['a', 'b'] } })
+  assert.equal(endorsementBadge(backed, MINT).label, 'Backed 350 $CLAWED by 2 wallets')
+  assert.match(endorsementBadge(backed, MINT).title, /never counts toward the author's minimum/)
+  assert.equal(endorsementBadge(weight({ endorsements: { amount: 100, raw: '1', wallets: 1, txs: ['a'] } }), MINT).label, 'Backed 100 $CLAWED by 1 wallet')
+  // The author's badge is unchanged by backing
+  assert.equal(burnBadge(backed, MINT).label, 'Unburned')
+  assert.equal(endorsementBadge(weight({ endorsements: { amount: 0, raw: '0', wallets: 0, txs: [] } })), null)
+  assert.equal(endorsementBadge(weight()), null) // an older server sends none
+})
+
+test('a record can be backed only from this server\'s wallets, while burning is on, and never one a wallet here signed', async () => {
+  const { backingWallets } = await load()
+  const mine = { publicKey: 'GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB', label: 'Main' }
+  const overview = { settings: { burning: true }, wallet: { available: true, addresses: [mine] } }
+  assert.deepEqual(backingWallets(overview, 'someone-else'), [mine])
+  assert.deepEqual(backingWallets(overview, mine.publicKey), [])
+  assert.deepEqual(backingWallets({ ...overview, settings: { burning: false } }, 'someone-else'), [])
+  assert.deepEqual(backingWallets({ settings: { burning: true }, wallet: { available: true } }, 'someone-else'), [])
+  assert.deepEqual(backingWallets(null, 'someone-else'), [])
+})
+
+test('a backing quote says whose record it backs', async () => {
+  const { quoteRows } = await load()
+  const rows = quoteRows({ amount: '100', mint: MINT, wallet: 'W', network: 'mainnet-beta', memo: 'm', balance: 1, balanceAfter: 0, backing: true, author: 'A' })
+  assert.deepEqual(rows[0], ['Backing a record by', 'A'])
+  assert.equal(quoteRows({ amount: '100', mint: MINT, backing: false, author: 'A' })[0][0], 'Amount to burn')
+})

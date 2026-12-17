@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, Inbox, RefreshCw, X } from 'lucide-react';
+import { Check, HandHeart, Inbox, RefreshCw, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import ToggleSwitch from '../ui/ToggleSwitch';
 import { apiJson } from '../../utils/api';
@@ -9,7 +9,7 @@ import { DiffViewer, Spinner } from '../ui';
 import { singleFlight } from '../../lib/requestGuards.js';
 import { correctionChanges, correctionLines, importCidOf, recordFields } from './recordState.js';
 import { BurnBadge } from '../federation/BurnControl';
-import { inboxBurnBadge } from '../federation/burnView.js';
+import { endorsementBadge, inboxBurnBadge } from '../federation/burnView.js';
 
 const CATEGORY = /^[a-z][a-z0-9_-]{0,31}$/;
 
@@ -99,6 +99,11 @@ function InboxItem({ item, recordBurns, selected, onSelect, onDone }) {
   const from = sourceText(item.source);
   const isRecord = item.kind === 'record';
   const burn = inboxBurnBadge(item, recordBurns);
+  // Other wallets' backing of the record (ADR 0036), shown apart from its author's burn
+  const backed =
+    burn && recordBurns?.weights
+      ? endorsementBadge(recordBurns.weights[item.source.cid], recordBurns.mint)
+      : null;
   // What a correction changes besides the text, against what the memory has now
   const changes = isCorrection
     ? correctionChanges(item.previous, {
@@ -142,6 +147,9 @@ function InboxItem({ item, recordBurns, selected, onSelect, onDone }) {
         />
         <span className="badge badge-info">{inboxKindLabel(item.kind)}</span>
         {burn && <BurnBadge badge={burn} testId={`inbox-burn-${item.id}`} />}
+        {backed && (
+          <BurnBadge badge={backed} icon={HandHeart} testId={`inbox-backing-${item.id}`} />
+        )}
         {item.signals?.length > 0 && (
           <span
             className="badge badge-warning"

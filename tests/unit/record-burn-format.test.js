@@ -35,16 +35,41 @@ test('a transaction that does not prove a burn for the record is refused with th
     [parsedTx({ instructions: [burnIx(), memoIx(`void-burn:v1:${CID}`), memoIx(`void-burn:v1:${CID2}`)] }), 'more than one void-burn memo'],
     [parsedTx({ instructions: [burnIx(), memoIx(`void-burn:v1:${CID2}`)] }), 'the memo names another record'],
     [parsedTx({ instructions: [burnIx(), memoIx(`void-burn:v1:${CID} extra`)] }), 'the memo names another record'],
-    [parsedTx({ signers: [OTHER] }), 'the record author did not sign it'],
-    [parsedTx({ instructions: [burnIx({ authority: OTHER }), memoIx(`void-burn:v1:${CID}`)], signers: [AUTHOR, OTHER] }), 'no burn of the token by the record author'],
-    [parsedTx({ instructions: [burnIx({ mint: OTHER }), memoIx(`void-burn:v1:${CID}`)] }), 'no burn of the token by the record author'],
-    [parsedTx({ instructions: [burnIx({ decimals: 9 }), memoIx(`void-burn:v1:${CID}`)] }), 'no burn of the token by the record author'],
-    [parsedTx({ instructions: [burnIx({ program: OTHER }), memoIx(`void-burn:v1:${CID}`)] }), 'no burn of the token by the record author'],
-    [parsedTx({ instructions: [burnIx({ amount: '0' }), memoIx(`void-burn:v1:${CID}`)] }), 'no burn of the token by the record author'],
+    // A burn whose authority did not sign the transaction is no one's burn
+    [parsedTx({ signers: [OTHER] }), 'no burn of the token by a wallet that signed it'],
+    [parsedTx({ instructions: [burnIx({ mint: OTHER }), memoIx(`void-burn:v1:${CID}`)] }), 'no burn of the token by a wallet that signed it'],
+    [parsedTx({ instructions: [burnIx({ decimals: 9 }), memoIx(`void-burn:v1:${CID}`)] }), 'no burn of the token by a wallet that signed it'],
+    [parsedTx({ instructions: [burnIx({ program: OTHER }), memoIx(`void-burn:v1:${CID}`)] }), 'no burn of the token by a wallet that signed it'],
+    [parsedTx({ instructions: [burnIx({ amount: '0' }), memoIx(`void-burn:v1:${CID}`)] }), 'no burn of the token by a wallet that signed it'],
     [null, 'not a transaction'],
     [{ meta: { err: null } }, 'not a transaction']
   ]
   for (const [tx, error] of cases) assert.deepEqual(fmt.burnOfTransaction(tx, want), { ok: false, error })
+})
+
+const THIRD = '7UX2i7SucgLMQcfZ75s3VXmZZY4YRUyJN9X1RgfMoDUi'
+
+test('a burn by another wallet that signed it is an endorsement, never the author\'s burn', () => {
+  const backed = parsedTx({ instructions: [burnIx({ authority: OTHER, amount: '200000000' }), memoIx(`void-burn:v1:${CID}`)], signers: [OTHER] })
+  assert.deepEqual(fmt.burnOfTransaction(backed, want), { ok: true, raw: 200000000n, burner: OTHER, endorsement: true, slot: 1234, blockTime: 1765000000 })
+  // The author's own burn is the author's, whoever else burned beside it
+  const both = parsedTx({ instructions: [burnIx({ amount: '5' }), burnIx({ authority: OTHER, amount: '7' }), memoIx(`void-burn:v1:${CID}`)], signers: [AUTHOR, OTHER] })
+  assert.deepEqual(fmt.burnOfTransaction(both, want), { ok: true, raw: 5n, burner: AUTHOR, endorsement: false, slot: 1234, blockTime: 1765000000 })
+  assert.equal(fmt.burnOfTransaction(parsedTx(), want).endorsement, false)
+  // The author co-signing does not make another wallet's burn the author's
+  const cosigned = parsedTx({ instructions: [burnIx({ authority: OTHER }), memoIx(`void-burn:v1:${CID}`)], signers: [AUTHOR, OTHER] })
+  assert.equal(fmt.burnOfTransaction(cosigned, want).burner, OTHER)
+})
+
+test('a named burner must be the one that burned; without one, only a single other wallet may have', () => {
+  const backed = parsedTx({ instructions: [burnIx({ authority: OTHER }), memoIx(`void-burn:v1:${CID}`)], signers: [OTHER] })
+  assert.equal(fmt.burnOfTransaction(backed, { ...want, burner: OTHER }).ok, true)
+  assert.deepEqual(fmt.burnOfTransaction(backed, { ...want, burner: THIRD }), { ok: false, error: 'no burn of the token by the wallet that was read' })
+  // Reading the author's own list finds the author's burns only
+  assert.deepEqual(fmt.burnOfTransaction(backed, { ...want, burner: AUTHOR }), { ok: false, error: 'no burn of the token by the record author' })
+  const two = parsedTx({ instructions: [burnIx({ authority: OTHER }), burnIx({ authority: THIRD }), memoIx(`void-burn:v1:${CID}`)], signers: [OTHER, THIRD] })
+  assert.deepEqual(fmt.burnOfTransaction(two, want), { ok: false, error: 'burns by more than one wallet besides the author' })
+  assert.equal(fmt.burnOfTransaction(two, { ...want, burner: THIRD }).burner, THIRD)
 })
 
 test('other memos beside the void-burn one are allowed; a memo from another program is not a memo', () => {

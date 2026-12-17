@@ -1,6 +1,6 @@
 # 0027. Record burns: an on-chain SPL burn bound to a record's CID by its memo
 
-**Status:** Accepted. The default amounts are settled ([Amounts](#amounts), [#379](https://github.com/ClawedCode/void-server/issues/379)).
+**Status:** Accepted; amended by [0036](0036-record-burn-endorsements.md) (burns by other wallets count as endorsements, apart from the author's). The default amounts are settled ([Amounts](#amounts), [#379](https://github.com/ClawedCode/void-server/issues/379)).
 
 ## Context
 
@@ -34,7 +34,7 @@ Decided in [#379](https://github.com/ClawedCode/void-server/issues/379): the def
 ## Consequences
 
 - **A burn proves intent, not truth.** Anyone can burn for their own records; a large burn makes a record rank higher, not correct. Governance decides what weight to give it.
-- **Only the author's burns count.** Another wallet burning for someone else's record (an endorsement) is not counted; that is a governance question, left to it.
+- **Only the author's burns count.** Another wallet burning for someone else's record (an endorsement) is not counted; that is a governance question, left to it. (Amended by [0036](0036-record-burn-endorsements.md): endorsements are counted apart from the author's burn and never toward its minimum.)
 - **Discovery takes time, not luck.** A busy wallet, or one flooded with junk that names its records, is read 3000 signatures and 25 transactions per run, resuming where the last run stopped, so a deep burn is reached after several runs rather than missed. The owner can name a signature to have it checked at once. The signature list does not say which accounts signed, so every candidate whose memo names a held record costs one transaction fetch; the per-scan budget bounds that. Public RPCs rate-limit signature lists, so a server with many authors fills in over several runs.
 - **Weights differ by server.** Two servers with different minimums, mints or networks rank differently. The defaults are the network's.
 - **Patches and withdrawals can be burned for, never forced to.** Requiring a burn to correct or withdraw would make fixing a mistake cost money and keep wrong records alive; a withdrawal without a burn still withdraws.

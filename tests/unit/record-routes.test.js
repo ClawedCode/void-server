@@ -55,7 +55,7 @@ const start = async (t, publish, role = 'local') => {
   // Burn weights: a record named in `burned` has a verified burn that meets its minimum
   const burns = getRecordBurns()
   const burned = new Map()
-  const weightOf = (cid) => burned.get(cid) ?? { verified: false, amount: 0, raw: '0', txs: [], pending: [], minimum: null, meetsMinimum: false, network: 'mainnet-beta' }
+  const weightOf = (cid) => burned.get(cid) ?? { verified: false, amount: 0, raw: '0', txs: [], pending: [], minimum: null, meetsMinimum: false, network: 'mainnet-beta', endorsements: { amount: 0, raw: '0', wallets: 0, txs: [] } }
   t.mock.method(burns, 'weights', async (cids) => new Map(cids.map((cid) => [cid, weightOf(cid)])))
   t.mock.method(records, 'ownRootMemories', async () => null)
   t.mock.method(records, 'ownRootMemory', async () => null)
@@ -430,7 +430,7 @@ test('GET /records/mirrored lists the mirrored records, optionally by author, wi
   const { call, mirror, mirroredEntry } = await start(t)
   const res = await call('GET', '/records/mirrored?author=authorB')
   assert.equal(res.status, 200)
-  assert.deepEqual(res.body, { success: true, count: 1, records: [{ ...mirroredEntry, burn: { amount: 0, meetsMinimum: false } }] })
+  assert.deepEqual(res.body, { success: true, count: 1, records: [{ ...mirroredEntry, burn: { amount: 0, meetsMinimum: false, endorsements: { amount: 0, wallets: 0 } } }] })
   assert.deepEqual(mirror.mirrored.mock.calls[0].arguments, [{ author: 'authorB', limit: Infinity }])
   await call('GET', '/records/mirrored')
   assert.deepEqual(mirror.mirrored.mock.calls[1].arguments, [{ author: undefined, limit: Infinity }])
@@ -565,7 +565,7 @@ const asOwner = (t) => {
 
 const stubBurns = (t, burns) => {
   asOwner(t)
-  t.mock.method(burns, 'overview', async () => ({ settings: { burning: false }, rpc: { network: 'mainnet-beta', matches: true }, wallet: { available: true, reason: null } }))
+  t.mock.method(burns, 'overview', async ({ withAddresses = false } = {}) => ({ settings: { burning: false }, rpc: { network: 'mainnet-beta', matches: true }, wallet: { available: true, reason: null, ...(withAddresses && { addresses: [{ publicKey: confirm.wallet, label: 'Main' }] }) } }))
   t.mock.method(burns, 'updateSettings', async (patch) => ({ burning: false, ...patch }))
   t.mock.method(burns, 'discover', async () => ({ found: 1, scanned: 3 }))
   t.mock.method(burns, 'recordBurns', async (cid) => ({ cid, kind: 'publish', author: confirm.wallet, weight: { verified: false }, proofs: [] }))
@@ -591,7 +591,7 @@ test('POST /records/burns/:cid/quote passes the amount and audits nothing; the b
   const quote = await call('POST', `/records/burns/${BURN_CID}/quote`, { amount: '1500' }, OWNER)
   assert.equal(quote.status, 200)
   assert.equal(quote.body.quote.amount, '1500')
-  assert.deepEqual(burns.quote.mock.calls[0].arguments, [BURN_CID, { amount: '1500' }])
+  assert.deepEqual(burns.quote.mock.calls[0].arguments, [BURN_CID, { amount: '1500', backer: undefined }])
   assert.equal(audits.length, 0)
 
   const res = await call('POST', `/records/burns/${BURN_CID}/burn`, { quoteId: 'q1', confirm }, OWNER)
@@ -652,15 +652,45 @@ test('a peer reaches none of the burn routes', async (t) => {
   assert.equal(burns.burn.mock.callCount(), 0)
 })
 
-test('GET /records/mirrored ranks burned records first, then by amount, then newest', async (t) => {
+test('GET /records/mirrored ranks burned records first, then by amount, then by endorsements, then newest', async (t) => {
   const { call, mirror, burned, weightOf } = await start(t)
   const entry = (cid, at) => ({ cid, kind: 'publish', author: 'authorB', root: null, target: null, origin: 'peer:void-a', at })
-  mirror.mirrored.mock.mockImplementation(async () => [entry('new', '2026-03-01T00:00:00.000Z'), entry('small', '2026-02-01T00:00:00.000Z'), entry('big', '2026-01-01T00:00:00.000Z'), entry('under', '2026-02-15T00:00:00.000Z')])
+  mirror.mirrored.mock.mockImplementation(async () => [entry('new', '2026-03-01T00:00:00.000Z'), entry('small', '2026-02-01T00:00:00.000Z'), entry('big', '2026-01-01T00:00:00.000Z'), entry('under', '2026-02-15T00:00:00.000Z'), entry('backed', '2026-01-15T00:00:00.000Z'), entry('backed-under', '2026-01-10T00:00:00.000Z')])
+  const backing = (amount, wallets) => ({ amount, raw: String(amount * 1e6), wallets, txs: [] })
   burned.set('small', { ...weightOf('x'), verified: true, amount: 1000, meetsMinimum: true })
+  // A large backing never lifts a record over a larger author burn, nor makes it meet its minimum
   burned.set('big', { ...weightOf('x'), verified: true, amount: 5000, meetsMinimum: true })
+  burned.set('backed', { ...weightOf('x'), endorsements: backing(90000, 3) })
   burned.set('under', { ...weightOf('x'), verified: true, amount: 10, meetsMinimum: false })
+  burned.set('backed-under', { ...weightOf('x'), verified: true, amount: 10, meetsMinimum: false, endorsements: backing(100, 1) })
   const res = await call('GET', '/records/mirrored')
-  assert.deepEqual(res.body.records.map((r) => [r.cid, r.burn.amount]), [['big', 5000], ['small', 1000], ['under', 10], ['new', 0]])
+  assert.deepEqual(res.body.records.map((r) => [r.cid, r.burn.amount, r.burn.endorsements.amount]), [['big', 5000, 0], ['small', 1000, 0], ['backed-under', 10, 100], ['under', 10, 0], ['backed', 0, 90000], ['new', 0, 0]])
+  assert.deepEqual(res.body.records.find((r) => r.cid === 'backed').burn, { amount: 0, meetsMinimum: false, endorsements: { amount: 90000, wallets: 3 } })
+  // Authors are ordered by what they burned themselves; backing by others does not count toward it
   const authors = await call('GET', '/records/mirror')
-  assert.equal(authors.body.authors.find((a) => a.author === 'authorB').burned, 6010)
+  assert.equal(authors.body.authors.find((a) => a.author === 'authorB').burned, 6020)
+})
+
+test('POST /records/burns/:cid/quote passes a backer; a backing burn is audited as one', async (t) => {
+  const { call, audits, burns } = await start(t)
+  stubBurns(t, burns)
+  burns.burn.mock.mockImplementation(async () => ({ tx: BURN_TX, state: 'pending', sent: 'confirmed', explorerUrl: null, amount: '100', backing: true }))
+  await call('POST', `/records/burns/${BURN_CID}/quote`, { backer: confirm.wallet }, OWNER)
+  assert.deepEqual(burns.quote.mock.calls[0].arguments, [BURN_CID, { amount: undefined, backer: confirm.wallet }])
+  await call('POST', `/records/burns/${BURN_CID}/burn`, { quoteId: 'q1', confirm }, OWNER)
+  assert.equal(audits[0].detail.backing, true)
+})
+
+test('GET /records/burns/settings shows the wallet addresses to the owner only, not to the federation admin token', async (t) => {
+  for (const role of ['admin', 'local']) {
+    const { call, burns } = await start(t, undefined, role)
+    stubBurns(t, burns)
+    const admin = await call('GET', '/records/burns/settings')
+    assert.equal(admin.status, 200)
+    assert.equal(admin.body.wallet.addresses, undefined, role)
+    assert.deepEqual(burns.overview.mock.calls[0].arguments, [{ withAddresses: false }])
+    const owner = await call('GET', '/records/burns/settings', undefined, OWNER)
+    assert.deepEqual(owner.body.wallet.addresses, [{ publicKey: confirm.wallet, label: 'Main' }])
+    assert.deepEqual(burns.overview.mock.calls[1].arguments, [{ withAddresses: true }])
+  }
 })

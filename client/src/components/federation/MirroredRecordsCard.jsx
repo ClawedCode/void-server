@@ -4,7 +4,8 @@ import toast from 'react-hot-toast';
 import FederationCard from './FederationCard';
 import { confirm, CopyButton, EmptyState, ProgressBar, Spinner } from '../ui';
 import { apiJson } from '../../utils/api';
-import { formatTokens } from './burnView.js';
+import { endorsementBadge, formatTokens } from './burnView.js';
+import { BackRecordButton } from './BurnControl';
 import {
   budgetUse,
   formatBytes,
@@ -21,8 +22,24 @@ const api = (path, method = 'POST') =>
     return null;
   });
 
-// One expanded author: their mirrored records with Review and Drop
-const AuthorRecords = ({ author, onChanged }) => {
+// What other wallets burned to back a mirrored record (ADR 0036), apart from its author's burn
+const BackingChip = ({ burn, mint }) => {
+  const badge = endorsementBadge(burn, mint);
+  if (!badge) return null;
+  return (
+    <span
+      className="text-xs px-2 py-0.5 rounded shrink-0 bg-void-bg-tertiary text-void-fg-secondary"
+      title={badge.title}
+      data-testid="records-backing"
+    >
+      {badge.label}
+    </span>
+  );
+};
+
+// One expanded author: their mirrored records with their burn and backing, Review, Back this record and Drop.
+// `burns` is GET /api/federation/records/burns/settings (null hides Back this record).
+const AuthorRecords = ({ author, burns, onChanged }) => {
   const [records, setRecords] = useState(null);
   const [failed, setFailed] = useState(null);
   const [reviewing, setReviewing] = useState(() => new Set());
@@ -110,6 +127,7 @@ const AuthorRecords = ({ author, onChanged }) => {
               Burned {formatTokens(record.burn.amount)}
             </span>
           )}
+          <BackingChip burn={record.burn} mint={burns?.settings?.mint} />
           <span className="text-xs text-void-fg-muted shrink-0">{formatDate(record.at)}</span>
           <button
             type="button"
@@ -119,6 +137,13 @@ const AuthorRecords = ({ author, onChanged }) => {
           >
             {reviewing.has(record.cid) ? 'Reviewing...' : 'Review'}
           </button>
+          <BackRecordButton
+            cid={record.cid}
+            author={record.author}
+            burns={burns}
+            onBacked={load}
+            className={BTN}
+          />
           <button type="button" className={BTN} onClick={() => drop(record.cid)}>
             Drop
           </button>
@@ -129,7 +154,7 @@ const AuthorRecords = ({ author, onChanged }) => {
 };
 
 // Records mirrored from peers: storage use, each peer's last run, Run now and the authors kept
-const MirroredRecordsCard = ({ mirror, job, refetch }) => {
+const MirroredRecordsCard = ({ mirror, job, burns, refetch }) => {
   const [openAuthor, setOpenAuthor] = useState(null);
   const [starting, setStarting] = useState(false);
   const { settings, usage, peers, authors, pendingApply } = mirror;
@@ -293,7 +318,7 @@ const MirroredRecordsCard = ({ mirror, job, refetch }) => {
                 </div>
                 {openAuthor === entry.author && (
                   <div className="mt-2 pl-2 border-l border-void-border">
-                    <AuthorRecords author={entry.author} onChanged={refetch} />
+                    <AuthorRecords author={entry.author} burns={burns} onChanged={refetch} />
                   </div>
                 )}
               </li>

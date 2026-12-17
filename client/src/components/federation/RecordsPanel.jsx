@@ -56,7 +56,12 @@ const RecordsPanel = () => {
       )}
       <OwnRecordsCard own={data.own} status={data.status} onChanged={refetch} />
       <RemotePinsCard />
-      <MirroredRecordsCard mirror={data.mirror} job={data.job} refetch={refetch} />
+      <MirroredRecordsCard
+        mirror={data.mirror}
+        job={data.job}
+        burns={data.burns}
+        refetch={refetch}
+      />
       <MirrorSettingsCard
         key={JSON.stringify(data.mirror.settings)}
         settings={data.mirror.settings}
