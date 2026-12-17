@@ -264,6 +264,9 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
     at: proof.at,
     ...(proof.state === 'verified' && {
       amount: toWhole(proof.raw, proof.decimals),
+      // Exact: raw units as a string and the mint's decimals (amount is a convenience number)
+      raw: proof.raw,
+      decimals: proof.decimals,
       burner: proof.burner,
       endorsement: proof.endorsement,
       blockTime: proof.blockTime,

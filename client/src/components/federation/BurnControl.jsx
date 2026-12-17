@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Flame, HandHeart } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Modal, Spinner } from '../ui';
+import BurnProofs from './BurnProofs';
 import { apiJson } from '../../utils/api';
 import {
   amountProblem,
@@ -334,17 +335,20 @@ export const BackRecordButton = ({ cid, author, burns, onBacked, className = BTN
 };
 
 // One record's burn in a history: the author's verified burn, the backing by other wallets apart from it, Burn for a
-// record this server signed and Back this record for another author's, while burning is on. `weight` is the history
+// record this server signed and Back this record for another author's, while burning is on, and Proofs: every burn
+// proof of the record, and a field to name a transaction as one (BurnProofs). `weight` is the history
 // answer's burns[cid]; `burns` is GET /api/federation/records/burns/settings (null hides both buttons); `canBurn`
 // says this server signed the record; `author` is the record's author; `onChanged` runs after a burn.
 const BurnControl = ({ cid, weight, burns, canBurn, author, onChanged }) => {
   const [open, setOpen] = useState(false);
+  const [proofs, setProofs] = useState(false);
   const mint = burns?.settings?.mint;
   const badge = burnBadge(weight, mint);
   const backed = endorsementBadge(weight, mint);
   const offerBurn = canBurn && burns?.settings?.burning === true;
   const offerBack = !canBurn && backingWallets(burns, author).length > 0;
-  if (!badge && !backed && !offerBurn && !offerBack) return null;
+  const offerProofs = Boolean(burns?.settings);
+  if (!badge && !backed && !offerBurn && !offerBack && !offerProofs) return null;
   return (
     <div className="flex flex-wrap items-center gap-2" data-testid={`record-burn-${cid}`}>
       {badge && <BurnBadge badge={badge} />}
@@ -364,6 +368,18 @@ const BurnControl = ({ cid, weight, burns, canBurn, author, onChanged }) => {
       {offerBack && (
         <BackRecordButton cid={cid} author={author} burns={burns} onBacked={onChanged} />
       )}
+      {offerProofs && (
+        <button
+          type="button"
+          onClick={() => setProofs(shown => !shown)}
+          aria-expanded={proofs}
+          className={BTN}
+          data-testid={`record-burn-proofs-toggle-${cid}`}
+        >
+          {proofs ? 'Hide proofs' : 'Proofs'}
+        </button>
+      )}
+      {proofs && <BurnProofs cid={cid} settings={burns.settings} onChanged={onChanged} />}
       {open && (
         <BurnDialog cid={cid} open={open} onClose={() => setOpen(false)} onBurned={onChanged} />
       )}
