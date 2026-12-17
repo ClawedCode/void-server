@@ -27,7 +27,7 @@ const { NETWORK_NAMES, networkOfGenesis, burnMemo, memoCids, isSignature, toRaw,
 
 const KINDS = ['publish', 'patch', 'invalidate', 'annotate']
 // Network parameters (ADR 0027): whole tokens a record of each kind needs to count as burned, and what a burn offers
-// by default. Deliberately small; the owner reviews them before anyone burns on mainnet.
+// by default. Fixed token amounts, deliberately small, not following the token's price (ADR 0027, Amounts).
 const DEFAULTS = Object.freeze({
   burning: false,
   verify: true,
