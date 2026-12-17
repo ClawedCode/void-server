@@ -312,7 +312,7 @@ const joinHub = async (t, hub, serverId, { sealed, ...options } = {}) => {
 test('relay:sealed vectors: the frames the hub receives and delivers, the envelope byte for byte', async (t) => {
   assert.equal(fb.RELAY_EVENTS.SEALED, 'relay:sealed')
   assert.equal(fb.RELAY_FEATURES.SEALED, 'sealed')
-  assert.deepEqual(fb.SEALED_REFUSALS, { NOT_REGISTERED: 'not-registered', TOO_LARGE: 'too-large', TARGET_OFFLINE: 'target-offline', TARGET_UNSUPPORTED: 'target-unsupported', TARGET_TIMEOUT: 'target-timeout' })
+  assert.deepEqual(fb.SEALED_REFUSALS, { NOT_REGISTERED: 'not-registered', RATE_LIMITED: 'rate-limited', TOO_LARGE: 'too-large', TARGET_OFFLINE: 'target-offline', TARGET_UNSUPPORTED: 'target-unsupported', TARGET_TIMEOUT: 'target-timeout' })
   // The hub's wait for the peer: above void-server's 10 s plugin handler limit, below the sender's own wait
   assert.ok(fb.SEALED_DELIVERY_TIMEOUT_MS > 10000 && fb.SEALED_DELIVERY_TIMEOUT_MS < fb.SEALED_SEND_TIMEOUT_MS)
   assert.deepEqual(fb.sealedRequest('void-peer0002', SEALED_VECTORS.envelope, 'm-1'), SEALED_VECTORS.request('m-1'))
@@ -351,6 +351,9 @@ test('the hub\'s refusals: before delivery they say why, after it the message is
   sender.socket.emit = (event, payload, ack) => ack({ success: false, code: 'something-new', error: 'Hub trouble' })
   sender.socket.timeout = () => ({ emit: (event, payload, ack) => ack(null, { success: false, code: 'something-new', error: 'Hub trouble' }) })
   assert.deepEqual(await sender.sendSealed('void-peer0002', SEALED_VECTORS.envelope), { ok: false, code: 'relay-unconfirmed', error: 'Hub trouble' })
+  // The hub holding this server to its limit: refused before delivery, so it can be sent again
+  sender.socket.timeout = () => ({ emit: (event, payload, ack) => ack(null, { success: false, code: 'rate-limited', error: 'Slow down' }) })
+  assert.deepEqual(await sender.sendSealed('void-peer0002', SEALED_VECTORS.envelope), { ok: false, code: 'relay-rate-limited', error: 'Slow down' })
 })
 
 test('an older hub is never sent relay:sealed: the send fails at once instead of waiting', async (t) => {
