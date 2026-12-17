@@ -12,7 +12,6 @@ Command-line tools behind the `npm run` scripts in `package.json` (CommonJS, Nod
 | `test-e2e.js`, `test-e2e-api.js`, `test-env.sh`, `test-coverage.sh`, `seed-test-data.js` | `test:e2e*`, `test:docker*`, `test:env:*`, `test:coverage`, `test:seed` | E2E and coverage ([docs/TESTING.md](../docs/TESTING.md)) |
 | `leak-check.js` | `leak-check` | Private literals, home paths, git identity and remote ([docs/SECURITY.md](../docs/SECURITY.md#leak-check-public-boundary)) |
 | `scan-diff.js` | `scan` | Hidden-content scan of a diff, a tree or every tracked file |
-| `check-package-release.js` | | Before a workspace package is published: the tag names its version and the tarball holds only `src/`, `README.md`, `LICENSE`, `package.json` (`publish-federation-bootstrap.yml`) |
 | `doctor.js` | `doctor` | Read-only install diagnostics ([docs/TROUBLESHOOTING.md](../docs/TROUBLESHOOTING.md)) |
 | `update.js` (+ `lib/updater.js`) | `update` | The self-updater |
 | `migrate.js`, `migrations/` | `migrations` | Data migrations ([docs/DATA.md](../docs/DATA.md)) |
@@ -27,4 +26,4 @@ Command-line tools behind the `npm run` scripts in `package.json` (CommonJS, Nod
 
 ## Tests
 
-`tests/unit/doctor.test.js`, `leak-check.test.js`, `scan-diff.test.js`, `client-smoke.test.js`, `clean-tree.test.js`, `unit-runner-offline.test.js`, `update-cli.test.js`, `updater.test.js`, `migrate-cli.test.js`, `test-neo4j-guard.test.js`, `check-package-release.test.js` (all in `tests/unit/`).
+`tests/unit/doctor.test.js`, `leak-check.test.js`, `scan-diff.test.js`, `client-smoke.test.js`, `clean-tree.test.js`, `unit-runner-offline.test.js`, `update-cli.test.js`, `updater.test.js`, `migrate-cli.test.js`, `test-neo4j-guard.test.js` (all in `tests/unit/`).

@@ -30,14 +30,13 @@ for (const { dir, manifest } of packages) {
     assert.equal(require.resolve(manifest.name), path.join(root, dir, manifest.main))
   })
 
-  test(`${manifest.name}: publishes its code, README and LICENSE and declares a license`, () => {
+  test(`${manifest.name}: is private (never published to npm) and declares a license`, () => {
+    assert.equal(manifest.private, true, 'workspace packages are not published to npm (ADR 0024)')
+    assert.equal(manifest.publishConfig, undefined)
     assert.equal(manifest.license, 'MIT')
     assert.ok(fs.existsSync(path.join(root, dir, 'LICENSE')))
     assert.ok(fs.existsSync(path.join(root, dir, 'README.md')))
-    assert.ok(manifest.files.includes('src/'))
-    assert.ok(manifest.main.startsWith('src/'), 'main is inside a published directory')
     assert.equal(manifest.exports['.'], `./${manifest.main}`)
-    assert.ok(!manifest.files.some(entry => entry.startsWith('tests')), 'tests are not published')
   })
 }
 

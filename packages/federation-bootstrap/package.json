@@ -1,6 +1,7 @@
 {
   "name": "@clawedcode/federation-bootstrap",
   "version": "0.1.0",
+  "private": true,
   "description": "Take part in the void federation's DHT from any Node.js server: identity, signed announcements, Kademlia routing and the federation routes",
   "license": "MIT",
   "author": "ClawedCode",
@@ -52,8 +53,5 @@
   "devDependencies": {
     "socket.io": "^4.8.1",
     "socket.io-client": "^4.8.2"
-  },
-  "publishConfig": {
-    "access": "public"
   }
 }
