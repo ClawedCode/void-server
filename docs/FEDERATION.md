@@ -56,7 +56,7 @@ The relay mode is **NAT-friendly** - peers connect through a central relay hub w
 
 1. When void-server starts, it connects outbound to the relay hub (void-mud.onrender.com, or `RELAY_URL`). Federation starts in the background once the server listens, unless the Federation feature is off (Settings › Features) or `FEDERATION_AUTOSTART=false`; it never holds up the boot, and one log line says whether it started
 2. The relay hub notifies all connected peers when someone joins/leaves
-3. Signed memories and audio you publish go to the hub, which tells connected peers that new ones are available
+3. Signed memories and audio you publish go to the hub, which tells connected peers that new ones are available. Memories the treasury published are read by themselves ([Receiving published memories](#receiving-published-memories)); audio is not
 4. Syncing with one particular peer is a direct HTTPS request to that peer: see [Relay-only peers](#relay-only-peers)
 
 ### Automatic Peer Discovery
@@ -112,6 +112,14 @@ curl http://localhost:4420/api/federation/relay/status
 That is what any caller gets. An admin caller (you: the web UI, or `curl` on the machine that runs the server, see [Access Control](#access-control)) also gets `authWallet` and `availableWallets` (the address and label of the wallet used to sign in to the relay and of every wallet that could be), and `discipleInfo` (that wallet's $CLAWED balance and tier). The same holds for the `relay` part of `GET /status`. No balance is looked up for other callers.
 
 Relay settings (`RELAY_URL`, `FEDERATION_MODE`, `FEDERATION_AUTOSTART`) are in [Environment Variables](#environment-variables).
+
+### Receiving published memories
+
+A server on the relay receives the memories the $CLAWED treasury publishes (`POST /api/federation/memories/publish`) without anyone running a fetch. When it connects or reconnects, and when the hub says there are new ones, it reads the hub's `/api/federation/memories/since/<cursor>` with its relay session, page by page. It only reads: nothing of this server's memories is sent.
+
+- **Who is believed.** Only the treasury wallet (`FEDERATION_TREASURY_SIGNER` names another, for a hub you run yourself). Each record must carry that wallet's signature over every field this server keeps, and its content hash is recomputed. The hub's word counts for nothing; a record that fails is logged and skipped.
+- **Where they go.** Into the memory review inbox, like every import. Nothing is written to the graph until you approve it, and received text is only ever data. A memory already here, already pending or already dismissed is not held again, and records from a peer you blocked are refused.
+- **Where it got to.** The cursor is in `data/federation/published-memories.json` and moves only once a whole page is stored. A failed request, or a full inbox, is tried again (from 30 seconds up to every 15 minutes), so reviewing the inbox lets the rest come in. Delete the file to read everything again.
 
 ### What the relay does not do
 
