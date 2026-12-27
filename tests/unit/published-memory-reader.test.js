@@ -70,7 +70,7 @@ function memoryStore() {
 }
 
 // A second server: its relay client, reader and review inbox
-function receiver(t, { name = 'receiver', cap } = {}) {
+function receiver(t, { name = 'receiver', cap, reconcileMs } = {}) {
   const inbox = createMemoryInbox({ file: path.join(process.env.VOID_DATA_DIR, `${name}-inbox.json`), ...(cap && { cap }) })
   const federation = {
     identity: { serverId: RECEIVER, publicKey: 'pk-receiver' },
@@ -84,7 +84,7 @@ function receiver(t, { name = 'receiver', cap } = {}) {
   const client = new RelayClientService()
   client.reconnect = { delayMs: 20, maxDelayMs: 50, attempts: 100 }
   const file = path.join(process.env.VOID_DATA_DIR, `${name}-cursor.json`)
-  client.publishedMemories = new PublishedMemoryReader({ client, sync, file, retryMs: 30 })
+  client.publishedMemories = new PublishedMemoryReader({ client, sync, file, retryMs: 30, reconcileMs })
   client.initialize(federation)
   t.after(() => client.disconnect())
   return {
@@ -178,12 +178,14 @@ test('a record without the treasury signature over its content is refused', asyn
   const altered = { ...tampered, content: { ...tampered.content, context: 'added later' } }
   const rewritten = { ...good, content: { ...good.content, text: 'rewritten' } }
   delete unsigned.federation.contentSignature
-  store.add([foreign, claimed, altered, rewritten, unsigned, null, good])
+  // Even logging a malformed ID must not throw and pin the cursor before a valid record.
+  const malformed = { ...good, id: { toString: null, valueOf: null } }
+  store.add([foreign, claimed, altered, rewritten, unsigned, null, malformed, good])
   receiverWallet(t)
 
   const peer = receiver(t, { name: 'refusals' })
   // Refused records do not hold the cursor back
-  await until(() => peer.cursor() === 7)
+  await until(() => peer.cursor() === 8)
   assert.deepEqual(await peer.texts(), ['good'])
 })
 
@@ -205,4 +207,76 @@ test('a failed request, an expired session and a full inbox are tried again with
   await until(() => peer.cursor() === 2)
   assert.equal((await peer.inbox.list()).count, 1)
   assert.notEqual((await peer.texts())[0], held.proposed.text)
+})
+
+test('reconciliation catches memories loaded after database recovery and stops on disconnect', async (t) => {
+  const { store } = await setup(t)
+  const first = await publish(t, treasury, [memory(1, 'restored after database recovery')])
+  receiverWallet(t)
+  const peer = receiver(t, { name: 'recovery', reconcileMs: 50 })
+  // The first read completes against the hub's temporarily empty in-memory store.
+  await until(() => store.asked.length > 0 && peer.client.publishedMemories.running === null)
+  store.add(first)
+  // The hub rehydrates its database without a publish notice or a reconnect.
+  await until(() => peer.cursor() === 1)
+  assert.deepEqual(await peer.texts(), ['restored after database recovery'])
+  peer.client.disconnect()
+  const reads = store.asked.length
+  await new Promise(resolve => setTimeout(resolve, 150))
+  assert.equal(store.asked.length, reads)
+})
+
+test('reconciliation and notices coalesce without overlapping; stopping an in-flight read does not rearm it', async (t) => {
+  const client = { isConnected: true, isAuthenticated: true, sessionToken: 'synthetic-session' }
+  const reader = new PublishedMemoryReader({ client, retryMs: 20, reconcileMs: 20 })
+  t.after(() => reader.stop())
+  let active = 0
+  let peak = 0
+  const releases = []
+  reader.readNew = async () => {
+    peak = Math.max(peak, ++active)
+    await new Promise(resolve => releases.push(resolve))
+    active--
+    return true
+  }
+
+  const first = reader.trigger()
+  await until(() => releases.length === 1)
+  assert.equal(reader.trigger(), first)
+  assert.equal(reader.trigger(), first)
+  await new Promise(resolve => setTimeout(resolve, 60))
+  assert.equal(releases.length, 1)
+  releases[0]()
+  await until(() => releases.length === 2)
+  releases[1]()
+  await first
+
+  // The scheduled reconciliation starts a single read, and notices during it
+  // are queued for one follow-up. Disconnecting drops that follow-up.
+  await until(() => releases.length === 3)
+  const third = reader.trigger()
+  assert.equal(reader.trigger(), third)
+  client.isConnected = false
+  reader.stop()
+  releases[2]()
+  await third
+  await reader.trigger()
+  await new Promise(resolve => setTimeout(resolve, 60))
+  assert.equal(releases.length, 3)
+  assert.equal(peak, 1)
+})
+
+test('an unauthenticated connection does not reconcile until registered', async (t) => {
+  const client = { isConnected: true, isAuthenticated: false, sessionToken: null }
+  const reader = new PublishedMemoryReader({ client, reconcileMs: 20 })
+  t.after(() => reader.stop())
+  let reads = 0
+  reader.readNew = async () => { reads++; return true }
+  await reader.trigger()
+  await new Promise(resolve => setTimeout(resolve, 60))
+  assert.equal(reads, 0)
+  client.isAuthenticated = true
+  client.sessionToken = 'synthetic-session'
+  await reader.trigger()
+  assert.equal(reads, 1)
 })

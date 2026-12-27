@@ -4,7 +4,8 @@
 // relay:memories-updated. A run pages GET /api/federation/memories/since/<cursor> with the relay session and hands
 // each page to memory-sync-service.receivePublished(), which verifies every record and holds it in the review
 // inbox. The cursor (data/federation/published-memories.json) moves only after a whole page is stored; a run that
-// fails or finds the inbox full is tried again with a growing delay. Nothing is sent to the hub but the request,
+// fails or finds the inbox full is tried again with a growing delay. A low-frequency reconciliation also catches
+// missed notices and memories loaded when the hub recovers its database. Nothing is sent to the hub but the request,
 // and received records are only ever data.
 
 const { dataPath } = require('../../utils/data-dir');
@@ -21,26 +22,29 @@ const treasurySigner = () => process.env.FEDERATION_TREASURY_SIGNER || TREASURY_
 const PAGE_SIZE = 50;
 const RETRY_MIN_MS = 30 * 1000;
 const RETRY_MAX_MS = 15 * 60 * 1000;
+const RECONCILE_MS = 5 * 60 * 1000;
 // Verified content hashes remembered, so a memory the hub sends again is not held again
 const MAX_REMEMBERED = 10000;
 
 class PublishedMemoryReader {
   /**
    * @param {Object} deps
-   * @param {Object} deps.client - The relay client: isAuthenticated, sessionToken and renewSession()
+   * @param {Object} deps.client - The relay client: isConnected, isAuthenticated, sessionToken and renewSession()
    * @param {Object} [deps.sync] - The memory sync service
    * @param {string} [deps.file] - Where the cursor is kept
    * @param {number} [deps.retryMs] - The first retry delay
+   * @param {number} [deps.reconcileMs] - Delay between successful reads
    */
-  constructor({ client, sync, file = dataPath('federation', 'published-memories.json'), retryMs = RETRY_MIN_MS }) {
+  constructor({ client, sync, file = dataPath('federation', 'published-memories.json'), retryMs = RETRY_MIN_MS, reconcileMs = RECONCILE_MS }) {
     this.client = client;
     this.sync = sync;
     this.file = file;
     this.retryMs = retryMs;
+    this.reconcileMs = reconcileMs;
     this.delay = retryMs;
     this.running = null;
     this.again = false;
-    this.stopped = false;
+    this.stopped = true;
     this.timer = null;
   }
 
@@ -48,10 +52,15 @@ class PublishedMemoryReader {
     console.log(message);
   }
 
+  canRead() {
+    return !this.stopped && this.client.isConnected && this.client.isAuthenticated && Boolean(this.client.sessionToken);
+  }
+
   /** Read what is new. One run at a time: a trigger during a run makes it read once more. */
   trigger() {
     this.stopped = false;
     clearTimeout(this.timer);
+    if (!this.canRead()) return Promise.resolve();
     if (this.running) {
       this.again = true;
       return this.running;
@@ -75,15 +84,15 @@ class PublishedMemoryReader {
         this.log(`⚠️ Published memories not read: ${err.message}`);
         return false;
       });
-    } while (this.again && !this.stopped);
+    } while (this.again && this.canRead());
 
-    if (complete) {
-      this.delay = this.retryMs;
-    } else if (!this.stopped) {
-      this.timer = setTimeout(() => this.trigger(), this.delay);
-      this.timer.unref?.();
-      this.delay = Math.min(this.delay * 2, RETRY_MAX_MS);
-    }
+    if (!this.canRead()) return;
+    const wait = complete ? this.reconcileMs : this.delay;
+    this.delay = complete ? this.retryMs : Math.min(this.delay * 2, RETRY_MAX_MS);
+    this.timer = setTimeout(() => {
+      if (this.canRead()) this.trigger();
+    }, wait);
+    this.timer.unref?.();
   }
 
   // Where this hub was read up to for this signer. Another hub or signer starts from the beginning.
@@ -101,22 +110,23 @@ class PublishedMemoryReader {
       maxBytes: FEDERATION_MAX_MEMORY_IMPORT_SIZE
     });
     const response = await ask();
-    if (response.status !== 401) return response;
+    if (response.status !== 401 || !this.canRead()) return response;
     // The session ran out while connected: sign in again, once
     await this.client.renewSession();
-    return ask();
+    return this.canRead() ? ask() : response;
   }
 
   // Resolves true once everything the hub holds is stored (or there is no session: registering triggers again)
   async readNew() {
-    if (!this.client.isAuthenticated) return true;
+    if (!this.canRead()) return true;
     const sync = this.sync || getMemorySyncService();
     const signer = treasurySigner();
     const state = await this.loadState(signer);
     let known = null;
 
-    while (!this.stopped) {
+    while (this.canRead()) {
       const response = await this.requestPage(state.cursor);
+      if (!this.canRead()) return true;
       if (!response.ok) throw new Error(`The hub answered ${response.status || response.error}`);
       const { success, memories, cursor, hasMore } = response.data || {};
       if (!success || !Array.isArray(memories)) throw new Error('The hub sent no list of memories');

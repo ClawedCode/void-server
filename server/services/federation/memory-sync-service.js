@@ -559,7 +559,7 @@ class MemorySyncService {
     const queued = new Set();
 
     for (const memory of memories) {
-      const reject = (error) => rejected.push({ id: String(memory?.id).slice(0, 80), error });
+      const reject = (error) => rejected.push({ id: typeof memory?.id === 'string' ? memory.id.slice(0, 80) : '<invalid id>', error });
       const problem = memoryProblem(memory);
       if (problem) {
         reject(problem);

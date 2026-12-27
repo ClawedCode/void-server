@@ -115,11 +115,11 @@ Relay settings (`RELAY_URL`, `FEDERATION_MODE`, `FEDERATION_AUTOSTART`) are in [
 
 ### Receiving published memories
 
-A server on the relay receives the memories the $CLAWED treasury publishes (`POST /api/federation/memories/publish`) without anyone running a fetch. When it connects or reconnects, and when the hub says there are new ones, it reads the hub's `/api/federation/memories/since/<cursor>` with its relay session, page by page. It only reads: nothing of this server's memories is sent.
+A server on the relay receives the memories the $CLAWED treasury publishes (`POST /api/federation/memories/publish`) without anyone running a fetch. When it connects or reconnects, when the hub says there are new ones, and every five minutes while connected and signed in, it reads the hub's `/api/federation/memories/since/<cursor>` with its relay session, page by page. It only reads: nothing of this server's memories is sent.
 
 - **Who is believed.** Only the treasury wallet (`FEDERATION_TREASURY_SIGNER` names another, for a hub you run yourself). Each record must carry that wallet's signature over every field this server keeps, and its content hash is recomputed. The hub's word counts for nothing; a record that fails is logged and skipped.
 - **Where they go.** Into the memory review inbox, like every import. Nothing is written to the graph until you approve it, and received text is only ever data. A memory already here, already pending or already dismissed is not held again, and records from a peer you blocked are refused.
-- **Where it got to.** The cursor is in `data/federation/published-memories.json` and moves only once a whole page is stored. A failed request, or a full inbox, is tried again (from 30 seconds up to every 15 minutes), so reviewing the inbox lets the rest come in. Delete the file to read everything again.
+- **Where it got to.** The cursor is in `data/federation/published-memories.json` and moves only once a whole page is stored. A failed request, or a full inbox, is tried again (from 30 seconds up to every 15 minutes), so reviewing the inbox lets the rest come in. The five-minute check catches missed notices and memories restored after a hub database outage. Reads never overlap, and disconnecting stops the check. Delete the file to read everything again.
 
 ### What the relay does not do
 
