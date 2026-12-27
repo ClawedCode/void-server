@@ -25,6 +25,7 @@ const { dataPath } = require('../../utils/data-dir');
 const { broadcast } = require('../../utils/broadcast');
 const walletService = require('../wallet/wallet-service');
 const { getMemorySyncService } = require('./memory-sync-service');
+const { PublishedMemoryReader } = require('./published-memory-reader');
 const { writeJsonAtomicSync } = require('../../lib/atomic-json');
 const { validateFederationEndpoint } = require('../../utils/endpoint-validation');
 const { checkPeerTrust, RELAY_METHOD, DATA_MESSAGE_TYPES, DATA_TRUST_LEVELS } = require('./peer-trust');
@@ -85,6 +86,13 @@ class RelayClientService extends RelayClient {
     super({ ackTimeoutMs: 0, maxPayloadBytes: FEDERATION_MAX_BODY_SIZE, sealedRateLimit: FEDERATION_RATE_LIMIT });
     this.relayUrl = null;
     this.federationService = null;
+    this.publishedMemories = new PublishedMemoryReader({ client: this });
+  }
+
+  /** Sign in to the hub again: the session ran out while connected */
+  async renewSession() {
+    this.clearSession();
+    await this.authenticate();
   }
 
   /**
@@ -181,6 +189,7 @@ class RelayClientService extends RelayClient {
   }
 
   onDisconnected(reason) {
+    this.publishedMemories.stop();
     broadcast('federation:relay-status', { connected: false, reason });
   }
 
@@ -201,6 +210,7 @@ class RelayClientService extends RelayClient {
   }
 
   onRegistered(manifest, peers) {
+    this.publishedMemories.trigger();
     broadcast('federation:relay-registered', { serverId: manifest.serverId, peerCount: peers.length });
   }
 
@@ -219,6 +229,7 @@ class RelayClientService extends RelayClient {
   onMemoriesUpdated(data) {
     console.log(`🌐 Relay: New memories available (${data.count} new, ${data.total} total)`);
     broadcast('federation:memories-available', { count: data.count, total: data.total, timestamp: data.timestamp });
+    this.publishedMemories.trigger();
   }
 
   onAudioUpdated(data) {

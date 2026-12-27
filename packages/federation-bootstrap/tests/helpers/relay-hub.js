@@ -17,6 +17,8 @@ const { MAX_SEALED_BYTES, SEALED_DELIVERY_TIMEOUT_MS } = require('../../src/rela
 
 /**
  * @param {object} [options]
+ * @param {Function} [options.onRequest] - Answer the hub's plain HTTP requests (default: 404)
+ * @param {number} [options.port] - Listen on this port (a hub coming back), default any free one
  * @param {Array<{serverId: string, manifest: object}>} [options.peers] - Online peers listed on registration
  * @param {number} [options.unansweredAuths] - Sign-ins the hub records but never answers (the first ones)
  * @param {string[]} [options.features] - Listed in the registration answer; 'sealed' routes relay:sealed
@@ -26,8 +28,9 @@ const { MAX_SEALED_BYTES, SEALED_DELIVERY_TIMEOUT_MS } = require('../../src/rela
  * @param {number} [options.deliveryTimeoutMs] - How long to wait for the peer's acknowledgement (default
  *   SEALED_DELIVERY_TIMEOUT_MS)
  */
-async function startRelayHub({ peers = [], unansweredAuths = 0, features = [], sealed = 'route', tamper = {}, deliveryTimeoutMs = SEALED_DELIVERY_TIMEOUT_MS } = {}) {
-  const server = http.createServer()
+async function startRelayHub({ peers = [], unansweredAuths = 0, features = [], sealed = 'route', tamper = {}, deliveryTimeoutMs = SEALED_DELIVERY_TIMEOUT_MS, port = 0,
+  onRequest = (req, res) => res.writeHead(404).end() } = {}) {
+  const server = http.createServer(onRequest)
   const io = new Server(server, { transports: ['websocket'] })
   const received = [] // [event, payload] in the order the hub got them
   const connections = []
@@ -73,7 +76,7 @@ async function startRelayHub({ peers = [], unansweredAuths = 0, features = [], s
     }
   })
 
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  await new Promise(resolve => server.listen(port, '127.0.0.1', resolve))
   const url = `http://127.0.0.1:${server.address().port}`
   const latest = () => connections[connections.length - 1]
 

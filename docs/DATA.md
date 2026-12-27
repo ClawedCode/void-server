@@ -352,6 +352,10 @@ The authoritative list of federation peers (see [FEDERATION.md](FEDERATION.md#wh
 
 A record may also carry `reverify`: `{ "reason": "legacy-verification", "at": "<when it was reset>", "verifiedAt": "<the old verification time, if any>" }`. Core migration `011` adds it when it puts a peer that a release up to 0.17.5 marked `verified` (without checking a signature) back to `seen`; the server adds it likewise to such a level it finds only in the Neo4j copy. The Federation page shows **Re-verify** on those peers, and verifying the peer or setting it to `verified` or `trusted` removes the field. The migration changes `trustLevel`, `verifiedAt` and `reverify` of `verified` peers only, rewrites the file only when there is such a peer, and touches no other file.
 
+### Published memory cursor (`data/federation/published-memories.json`)
+
+`{ "hub", "signer", "cursor", "received" }`: how far the relay hub's published memories have been read ([FEDERATION.md](FEDERATION.md#receiving-published-memories)), and the content hashes already taken in (at most 10,000). It holds no memory text. Another hub or signer, or deleting the file, reads from the start.
+
 ### Published records (`data/federation/records/`)
 
 The record store for memories published as immutable signed records ([MEMORIES.md](MEMORIES.md#publishing-a-record)). It is append-only and holds files, not Neo4j, so snapshots copy it and a Neo4j restore leaves it alone.

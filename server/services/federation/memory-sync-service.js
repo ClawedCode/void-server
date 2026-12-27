@@ -94,6 +94,31 @@ function receivedSupersessions(listed, carried, sourceServerId) {
     .map(s => ({ newer: localIdOf(sourceServerId, s.newer), older: localIdOf(sourceServerId, s.older) }));
 }
 
+const SERVER_ID = /^void-[A-Za-z0-9_-]{1,64}$/;
+
+// The review inbox proposal for a memory prepared by prepareForImport
+const inboxProposal = (local, reason) => ({
+  kind: 'federation',
+  reason,
+  source: {
+    sourceServerId: local.provenance.sourceServerId,
+    originalId: local.provenance.originalId,
+    contentHash: local.provenance.contentHash
+  },
+  proposed: {
+    id: local.id,
+    text: local.content?.text || (typeof local.content === 'string' ? local.content : ''),
+    context: local.content?.context || '',
+    category: local.category,
+    importance: local.importance,
+    tags: local.tags,
+    stage: local.stage,
+    type: local.type,
+    timestamp: local.timestamp,
+    scope: SHARED
+  }
+});
+
 // Why a memory from another server cannot be taken in, or null. Checked before anything is computed from it.
 function memoryProblem(memory) {
   if (!memory || typeof memory !== 'object') return 'Not a memory';
@@ -475,27 +500,7 @@ class MemorySyncService {
     }
 
     if (toHold.length > 0) {
-      const { held, skipped } = await this.inbox().propose(toHold.map(local => ({
-        kind: 'federation',
-        reason: `Imported from peer ${sourceServerId}`,
-        source: {
-          sourceServerId: local.provenance.sourceServerId,
-          originalId: local.provenance.originalId,
-          contentHash: local.provenance.contentHash
-        },
-        proposed: {
-          id: local.id,
-          text: local.content?.text || (typeof local.content === 'string' ? local.content : ''),
-          context: local.content?.context || '',
-          category: local.category,
-          importance: local.importance,
-          tags: local.tags,
-          stage: local.stage,
-          type: local.type,
-          timestamp: local.timestamp,
-          scope: SHARED
-        }
-      })));
+      const { held, skipped } = await this.inbox().propose(toHold.map(local => inboxProposal(local, `Imported from peer ${sourceServerId}`)));
       results.held = held.length;
       // Not held: already pending, recently approved or dismissed, or the inbox is full
       results.notHeld = skipped.map(({ index, reason }) => ({ id: toHold[index].provenance.originalId, reason }));
@@ -533,6 +538,69 @@ class MemorySyncService {
       ...results,
       signatureErrors: results.signatureErrors.length > 0 ? results.signatureErrors : undefined
     };
+  }
+
+  /**
+   * Take in a page of published memories (published-memory-reader.js). There is no manifest, so each record must
+   * carry `signer`'s signature over the digest of every field kept here (contentSignature), with the content hash
+   * recomputed from its content. What passes is held in the review inbox like any import; nothing is approved.
+   * @param {Object[]} memories - The records as the hub sent them
+   * @param {Object} options
+   * @param {string} options.signer - The only wallet whose signature counts
+   * @param {Set<string>} options.known - Content hashes already here; what is held is added
+   * @returns {Promise<{held: number, stored: string[], rejected: Array<{id: string, error: string}>, full: boolean}>}
+   *   `stored` are the content hashes now durably dealt with; `full` when the inbox could not take all of them
+   */
+  async receivePublished(memories, { signer, known }) {
+    const federation = this.federationService();
+    const ownId = federation.identity.serverId;
+    const rejected = [];
+    const toHold = [];
+    const queued = new Set();
+
+    for (const memory of memories) {
+      const reject = (error) => rejected.push({ id: String(memory?.id).slice(0, 80), error });
+      const problem = memoryProblem(memory);
+      if (problem) {
+        reject(problem);
+        continue;
+      }
+      const { sourceServerId } = memory.federation;
+      if (typeof sourceServerId !== 'string' || !SERVER_ID.test(sourceServerId)) {
+        reject('Invalid source server');
+        continue;
+      }
+      const contentHash = generateContentHash(memory);
+      if (memory.federation.contentHash !== contentHash) {
+        reject('Content hash does not match the content');
+        continue;
+      }
+      const verdict = memorySigningService.verifyMemorySignature(memory, {
+        contentHash,
+        digest: memoryDigest(memory, sourceServerId),
+        signingWallet: signer
+      });
+      if (!verdict.valid) {
+        reject(verdict.error);
+        continue;
+      }
+      if (sourceServerId === ownId || known.has(contentHash) || queued.has(contentHash)) continue;
+      if (federation.getPeer(sourceServerId)?.trustLevel === 'blocked') {
+        reject(`Peer ${sourceServerId} is blocked`);
+        continue;
+      }
+      queued.add(contentHash);
+      toHold.push(prepareForImport(memory, ownId));
+    }
+
+    const { held, skipped } = toHold.length
+      ? await this.inbox().propose(toHold.map(local => inboxProposal(local, `Published memory from ${local.provenance.sourceServerId}`)))
+      : { held: [], skipped: [] };
+    const unfit = new Set(skipped.filter(s => s.reason === 'inbox-full').map(s => s.index));
+    const stored = toHold.filter((_, index) => !unfit.has(index)).map(local => local.provenance.contentHash);
+    for (const hash of stored) known.add(hash);
+
+    return { held: held.length, stored, rejected, full: unfit.size > 0 };
   }
 
   /**
